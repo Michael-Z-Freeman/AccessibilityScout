@@ -25,9 +25,10 @@ This builds `Plugins/EditorAccessibilityGuide/EditorAccessibilityGuide.uplugin` 
 
 ## Agent workflow
 
-1. Start Widget Finder's service if needed. Use `GetQuerySyntax` and `Query` to find a single visible, attached control in the intended editor window. For icon-only buttons, use their tooltip or metadata and select the button itself.
-2. For a menu request, use Slate Inspector's `Click` on the positively identified menu opener. For a nested path, use the submenu opener's normal interaction, such as `Hover` on a submenu row. Wait for each level with a bounded `WaitForQuery`. Scope the final query to the menu and window. Ask the user to clarify if multiple candidates remain, or explain if the entry failed to appear.
-3. Pass the final control's ref to `HighlightEditorWidget`. Its default duration is 20 seconds. Leave the final control available for the user. Name the control and its menu or toolbar in your reply. Call `ClearEditorWidgetHighlight` if the user asks to dismiss the outline.
+1. Call `SearchEditorMenuItems` (on `EditorAccessibilityGuide.EditorAccessibilityGuideSubsystem`) to search UE's registered menus and UI commands by label, tooltip, shortcut, or menu name.
+2. Start Widget Finder's service if needed (`WidgetFinder.WidgetFinderSubsystem.StartService`), then use `Query` / `WaitForQuery` to get the `WidgetRef` of the menu, combo button, or submenu opener.
+3. Call `OpenEditorMenu(widgetRef)` to programmatically open the menu or submenu **without moving the OS mouse cursor**. Wait for the child item with a bounded `WaitForQuery`.
+4. Pass the final control's ref to `HighlightEditorWidget` (default duration: 20 seconds). Leave the final control available for the user, and call `ClearEditorWidgetHighlight` if requested.
 
 Example requests include “Open the viewport Show menu and highlight Collision,” “Point out the viewport's Show button,” and “Open Show → Foliage and highlight Show All.”
 

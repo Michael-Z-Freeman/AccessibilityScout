@@ -33,7 +33,8 @@ fi
 echo "Installing standalone plugin to $DST_PLUGIN..."
 rm -rf "$DST_PLUGIN"
 mkdir -p "$DST_PLUGIN/Binaries/Mac"
-cp "$PKG_DIR/EditorAccessibilityGuide.uplugin" "$DST_PLUGIN/"
+# Copy our source .uplugin (BuildPlugin strips EnabledByDefault: true)
+cp "$PLUGIN_UPLUGIN" "$DST_PLUGIN/"
 cp "$PKG_DIR/Binaries/Mac/UnrealEditor.modules" "$DST_PLUGIN/Binaries/Mac/"
 cp "$PKG_DIR/Binaries/Mac/UnrealEditor.uclasses" "$DST_PLUGIN/Binaries/Mac/"
 cp "$DYLIB_SRC" "$DST_PLUGIN/Binaries/Mac/"

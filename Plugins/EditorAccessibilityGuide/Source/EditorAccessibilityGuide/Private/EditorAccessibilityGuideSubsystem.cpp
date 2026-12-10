@@ -2,12 +2,19 @@
 
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Commands/InputBindingManager.h"
+#include "Framework/Commands/UICommandInfo.h"
 #include "HAL/PlatformTime.h"
+#include "Layout/Children.h"
 #include "Layout/Clipping.h"
 #include "Layout/WidgetPath.h"
 #include "Rendering/DrawElements.h"
 #include "SlateCoreDelegates.h"
+#include "ToolMenu.h"
+#include "ToolMenus.h"
+#include "UObject/UObjectIterator.h"
 #include "WHRefCache.h"
+#include "Widgets/Input/SMenuAnchor.h"
 #include "Widgets/SWindow.h"
 
 namespace
@@ -49,11 +56,237 @@ namespace
             Window->Invalidate(EInvalidateWidgetReason::Paint);
         }
     }
+
+    bool IsMenuAnchorLike(const SWidget& Widget)
+    {
+        const FName Type = Widget.GetType();
+        static const FName MenuAnchorType(TEXT("SMenuAnchor"));
+        static const FName ComboButtonType(TEXT("SComboButton"));
+        return Type == MenuAnchorType || Type == ComboButtonType;
+    }
+
+    TSharedPtr<SMenuAnchor> FindDescendantMenuAnchor(const TSharedRef<SWidget>& Root)
+    {
+        if (IsMenuAnchorLike(*Root))
+        {
+            return StaticCastSharedRef<SMenuAnchor>(Root);
+        }
+        FChildren* Children = const_cast<SWidget&>(*Root).GetChildren();
+        if (!Children)
+        {
+            return nullptr;
+        }
+        for (int32 Index = 0; Index < Children->Num(); ++Index)
+        {
+            const TSharedRef<SWidget> Child = Children->GetChildAt(Index);
+            if (TSharedPtr<SMenuAnchor> Found = FindDescendantMenuAnchor(Child))
+            {
+                return Found;
+            }
+        }
+        return nullptr;
+    }
+
+    TSharedPtr<SMenuAnchor> ResolveMenuAnchor(const TSharedRef<SWidget>& Widget)
+    {
+        if (TSharedPtr<SMenuAnchor> Descendant = FindDescendantMenuAnchor(Widget))
+        {
+            return Descendant;
+        }
+        FWidgetPath Path;
+        if (FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) && Path.IsValid())
+        {
+            for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
+            {
+                const TSharedRef<SWidget>& Ancestor = Path.Widgets[Index].Widget;
+                if (IsMenuAnchorLike(*Ancestor))
+                {
+                    return StaticCastSharedRef<SMenuAnchor>(Ancestor);
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    int32 ScoreMenuMatch(const FEditorMenuItemMatch& Item, const TArray<FString>& Tokens, const FString& FullQuery)
+    {
+        if (Tokens.Num() == 0)
+        {
+            return 1;
+        }
+        const FString Haystack = FString::Printf(TEXT("%s %s %s %s %s"),
+            *Item.Label, *Item.ToolTip, *Item.EntryName, *Item.MenuName, *Item.SectionName);
+        for (const FString& Token : Tokens)
+        {
+            if (!Haystack.Contains(Token, ESearchCase::IgnoreCase))
+            {
+                return 0;
+            }
+        }
+        int32 Score = 10;
+        if (Item.Label.Equals(FullQuery, ESearchCase::IgnoreCase))
+        {
+            Score += 100;
+        }
+        else if (Item.Label.Contains(FullQuery, ESearchCase::IgnoreCase))
+        {
+            Score += 50;
+        }
+        if (Item.Source == TEXT("ToolMenu"))
+        {
+            Score += 5;
+        }
+        return Score;
+    }
 }
 
 UObject* UEditorAccessibilityGuideSubsystem::ResolveToolDispatchTarget() const
 {
     return GEditor ? GEditor->GetEditorSubsystem<UEditorAccessibilityGuideSubsystem>() : nullptr;
+}
+
+FEditorMenuSearchResult UEditorAccessibilityGuideSubsystem::SearchEditorMenuItems(const FString& Query, int32 MaxResults)
+{
+    FEditorMenuSearchResult Result;
+    if (MaxResults <= 0)
+    {
+        Result.ErrorMessage = TEXT("MaxResults must be a positive integer.");
+        return Result;
+    }
+
+    const FString TrimmedQuery = Query.TrimStartAndEnd();
+    TArray<FString> Tokens;
+    TrimmedQuery.ParseIntoArrayWS(Tokens);
+
+    struct FScoredMatch
+    {
+        int32 Score = 0;
+        FEditorMenuItemMatch Item;
+    };
+    TArray<FScoredMatch> Scored;
+
+    for (TObjectIterator<UToolMenu> It; It; ++It)
+    {
+        const UToolMenu* Menu = *It;
+        if (!IsValid(Menu) || Menu->HasAnyFlags(RF_ClassDefaultObject))
+        {
+            continue;
+        }
+        const FString MenuName = Menu->GetMenuName().ToString();
+        for (const FToolMenuSection& Section : Menu->Sections)
+        {
+            const FString SectionName = Section.Name.ToString();
+            for (const FToolMenuEntry& Entry : Section.Blocks)
+            {
+                if (Entry.Type == EMultiBlockType::Separator)
+                {
+                    continue;
+                }
+                auto SafeGetText = [](const TAttribute<FText>& Attr) -> FString
+                {
+                    return (!Attr.IsBound() && Attr.IsSet()) ? Attr.Get().ToString() : FString();
+                };
+
+                FEditorMenuItemMatch Item;
+                Item.Source = TEXT("ToolMenu");
+                Item.MenuName = MenuName;
+                Item.SectionName = SectionName;
+                Item.EntryName = Entry.Name.ToString();
+                Item.Label = SafeGetText(Entry.Label);
+                Item.ToolTip = SafeGetText(Entry.ToolTip);
+                Item.Shortcut = SafeGetText(Entry.InputBindingLabel);
+                Item.bIsSubMenu = Entry.IsSubMenu();
+
+                if (const int32 Score = ScoreMenuMatch(Item, Tokens, TrimmedQuery); Score > 0)
+                {
+                    Scored.Add({Score, MoveTemp(Item)});
+                }
+            }
+        }
+    }
+
+    TArray<TSharedPtr<FBindingContext>> Contexts;
+    FInputBindingManager::Get().GetKnownInputContexts(Contexts);
+    for (const TSharedPtr<FBindingContext>& Context : Contexts)
+    {
+        if (!Context)
+        {
+            continue;
+        }
+        TArray<TSharedPtr<FUICommandInfo>> Commands;
+        FInputBindingManager::Get().GetCommandInfosFromContext(Context->GetContextName(), Commands);
+        for (const TSharedPtr<FUICommandInfo>& Cmd : Commands)
+        {
+            if (!Cmd)
+            {
+                continue;
+            }
+            FEditorMenuItemMatch Item;
+            Item.Source = TEXT("Command");
+            Item.MenuName = Context->GetContextName().ToString();
+            Item.EntryName = Cmd->GetCommandName().ToString();
+            Item.Label = Cmd->GetLabel().ToString();
+            Item.ToolTip = Cmd->GetDescription().ToString();
+            if (const TSharedRef<const FInputChord> Chord = Cmd->GetFirstValidChord(); Chord->IsValidChord())
+            {
+                Item.Shortcut = Chord->GetInputText().ToString();
+            }
+
+            if (const int32 Score = ScoreMenuMatch(Item, Tokens, TrimmedQuery); Score > 0)
+            {
+                Scored.Add({Score, MoveTemp(Item)});
+            }
+        }
+    }
+
+    Scored.Sort([](const FScoredMatch& A, const FScoredMatch& B)
+    {
+        if (A.Score != B.Score)
+        {
+            return A.Score > B.Score;
+        }
+        return A.Item.Label < B.Item.Label;
+    });
+
+    Result.bSuccess = true;
+    Result.TotalMatches = Scored.Num();
+    const int32 Count = FMath::Min(MaxResults, Scored.Num());
+    Result.Matches.Reserve(Count);
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        Result.Matches.Add(MoveTemp(Scored[Index].Item));
+    }
+    return Result;
+}
+
+FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenEditorMenu(const FString& WidgetRef, bool bOpen)
+{
+    if (!FSlateApplication::IsInitialized())
+    {
+        return {false, TEXT("The editor Slate UI is unavailable.")};
+    }
+
+    const TSharedPtr<SWidget> Widget = UE::WidgetHelper::FWidgetRefCache::Get().ResolveRef(FStringView(WidgetRef));
+    if (!Widget)
+    {
+        return {false, TEXT("Unknown or stale widget ref. Query Widget Finder for a current ref.")};
+    }
+
+    const TSharedPtr<SWindow> Window = FindVisibleWindow(Widget.ToSharedRef());
+    if (!Window)
+    {
+        return {false, TEXT("The widget is hidden or detached. Ensure its window or parent menu is open.")};
+    }
+
+    const TSharedPtr<SMenuAnchor> MenuAnchor = ResolveMenuAnchor(Widget.ToSharedRef());
+    if (!MenuAnchor)
+    {
+        return {false, TEXT("The widget is not an SMenuAnchor/SComboButton and has no enclosing or child menu anchor.")};
+    }
+
+    MenuAnchor->SetIsOpen(bOpen, false);
+    RequestRepaint(Window, MenuAnchor);
+    return {true, {}};
 }
 
 FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditorWidget(

@@ -21,6 +21,66 @@ struct FEditorWidgetHighlightResult
     FString ErrorMessage;
 };
 
+USTRUCT()
+struct FEditorMenuOpenResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    bool bSuccess = false;
+
+    UPROPERTY()
+    FString ErrorMessage;
+};
+
+USTRUCT()
+struct FEditorMenuItemMatch
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    FString Source;
+
+    UPROPERTY()
+    FString MenuName;
+
+    UPROPERTY()
+    FString SectionName;
+
+    UPROPERTY()
+    FString EntryName;
+
+    UPROPERTY()
+    FString Label;
+
+    UPROPERTY()
+    FString ToolTip;
+
+    UPROPERTY()
+    FString Shortcut;
+
+    UPROPERTY()
+    bool bIsSubMenu = false;
+};
+
+USTRUCT()
+struct FEditorMenuSearchResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    bool bSuccess = false;
+
+    UPROPERTY()
+    FString ErrorMessage;
+
+    UPROPERTY()
+    int32 TotalMatches = 0;
+
+    UPROPERTY()
+    TArray<FEditorMenuItemMatch> Matches;
+};
+
 UCLASS()
 class UEditorAccessibilityGuideSubsystem : public UEditorSubsystem, public IToolsetProvider
 {
@@ -30,6 +90,14 @@ public:
     bool UsesInstanceDispatch() const override { return true; }
     UObject* ResolveToolDispatchTarget() const override;
     void Deinitialize() override;
+
+    /** Search registered Unreal Editor menus and UI commands by label, tooltip, name, or menu path to discover where an item lives before opening menus. */
+    UFUNCTION(meta = (AICallable, AIAccessMode = "ReadOnly"), Category = "Editor Accessibility")
+    FEditorMenuSearchResult SearchEditorMenuItems(const FString& Query, int32 MaxResults = 30);
+
+    /** Programmatically open or close a menu, combo button, or submenu by its Widget Finder ref without moving the mouse cursor. */
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
+    FEditorMenuOpenResult OpenEditorMenu(const FString& WidgetRef, bool bOpen = true);
 
     /** Outline one visible Slate widget by its Widget Finder ref for low-vision guidance. Leaves the target available for the user to activate. Resolve ambiguity before calling. */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
