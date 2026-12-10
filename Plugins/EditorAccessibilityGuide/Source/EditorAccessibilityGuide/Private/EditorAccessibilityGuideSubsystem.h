@@ -35,6 +35,21 @@ struct FEditorMenuOpenResult
 };
 
 USTRUCT()
+struct FEditorRevealResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    bool bSuccess = false;
+
+    UPROPERTY()
+    FString ErrorMessage;
+
+    UPROPERTY()
+    FString MatchedLabel;
+};
+
+USTRUCT()
 struct FEditorMenuItemMatch
 {
     GENERATED_BODY()
@@ -99,6 +114,14 @@ public:
     /** Programmatically open or close a menu, combo button, or submenu by its Widget Finder ref without moving the mouse cursor. */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
     FEditorMenuOpenResult OpenEditorMenu(const FString& WidgetRef, bool bOpen = true);
+
+    /** Open Editor Preferences or Project Settings directly to a section (e.g. Container="Editor", Category="General", Section="Performance") without filtering out surrounding settings. */
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
+    FEditorMenuOpenResult OpenSettingsSection(const FString& ContainerName, const FString& CategoryName, const FString& SectionName);
+
+    /** Expand parent folders and scroll the Scene Outliner directly to an actor or folder by label without typing into the search box. */
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
+    FEditorRevealResult RevealActorInOutliner(const FString& ItemLabel);
 
     /** Outline one visible Slate widget by its Widget Finder ref for low-vision guidance. Stays active until the user interacts with the editor UI (or until DurationSeconds elapses if > 0). */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")

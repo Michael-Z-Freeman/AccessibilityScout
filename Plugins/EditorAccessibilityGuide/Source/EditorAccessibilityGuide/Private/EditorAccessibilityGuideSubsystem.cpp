@@ -6,9 +6,15 @@
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UICommandInfo.h"
 #include "HAL/PlatformTime.h"
+#include "ILevelEditor.h"
+#include "ISceneOutliner.h"
+#include "ISceneOutlinerTreeItem.h"
+#include "ISettingsModule.h"
 #include "Layout/Children.h"
 #include "Layout/Clipping.h"
 #include "Layout/WidgetPath.h"
+#include "LevelEditor.h"
+#include "Modules/ModuleManager.h"
 #include "Rendering/DrawElements.h"
 #include "SlateCoreDelegates.h"
 #include "ToolMenu.h"
@@ -312,6 +318,69 @@ FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenEditorMenu(const F
     MenuAnchor->SetIsOpen(bOpen, false);
     RequestRepaint(Window, MenuAnchor);
     return {true, {}};
+}
+
+FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenSettingsSection(
+    const FString& ContainerName, const FString& CategoryName, const FString& SectionName)
+{
+    if (ContainerName.IsEmpty() || CategoryName.IsEmpty() || SectionName.IsEmpty())
+    {
+        return {false, TEXT("ContainerName, CategoryName, and SectionName must all be non-empty.")};
+    }
+    ISettingsModule& SettingsModule = FModuleManager::LoadModuleChecked<ISettingsModule>(TEXT("Settings"));
+    SettingsModule.ShowViewer(FName(*ContainerName), FName(*CategoryName), FName(*SectionName));
+    return {true, {}};
+}
+
+FEditorRevealResult UEditorAccessibilityGuideSubsystem::RevealActorInOutliner(const FString& ItemLabel)
+{
+    const FString Trimmed = ItemLabel.TrimStartAndEnd();
+    if (Trimmed.IsEmpty())
+    {
+        return {false, TEXT("ItemLabel must be non-empty."), {}};
+    }
+
+    FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor"));
+    const TSharedPtr<ILevelEditor> LevelEditor = LevelEditorModule ? LevelEditorModule->GetFirstLevelEditor() : nullptr;
+    const TSharedPtr<ISceneOutliner> Outliner = LevelEditor ? LevelEditor->GetMostRecentlyUsedSceneOutliner() : nullptr;
+    if (!Outliner)
+    {
+        return {false, TEXT("No active Scene Outliner was found."), {}};
+    }
+
+    FString Matched;
+    Outliner->SetSelection([&Trimmed, &Matched](ISceneOutlinerTreeItem& Item)
+    {
+        const FString Display = Item.GetDisplayString();
+        if (Display.Equals(Trimmed, ESearchCase::IgnoreCase))
+        {
+            Matched = Display;
+            return true;
+        }
+        return false;
+    });
+
+    if (Matched.IsEmpty())
+    {
+        Outliner->SetSelection([&Trimmed, &Matched](ISceneOutlinerTreeItem& Item)
+        {
+            const FString Display = Item.GetDisplayString();
+            if (Matched.IsEmpty() && Display.Contains(Trimmed, ESearchCase::IgnoreCase))
+            {
+                Matched = Display;
+                return true;
+            }
+            return false;
+        });
+    }
+
+    if (Matched.IsEmpty())
+    {
+        return {false, FString::Printf(TEXT("No Scene Outliner item matched '%s'."), *Trimmed), {}};
+    }
+
+    Outliner->FrameSelectedItems();
+    return {true, {}, Matched};
 }
 
 class FAccessibilityGuideInputProcessor final : public IInputProcessor
