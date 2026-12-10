@@ -21,12 +21,7 @@ Close Unreal Editor, then run from this directory with the selected Xcode toolch
 ./install_to_engine.sh
 ```
 
-To launch the disposable prototype project for testing:
-
-```bash
-engine='/Volumes/RecordBoxNVMe/Epic Games/UE_5.9/Engine'
-open -n -a "$engine/Binaries/Mac/UnrealEditor.app" --args "$PWD/AccessibilityScout.uproject"
-```
+This builds `Plugins/EditorAccessibilityGuide/EditorAccessibilityGuide.uplugin` directly via Unreal Automation Tool (`BuildPlugin`) and installs it to the Engine's `Plugins/Marketplace/EditorAccessibilityGuide` folder without requiring a wrapper `.uproject`.
 
 ## Agent workflow
 

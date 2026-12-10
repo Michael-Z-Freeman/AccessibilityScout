@@ -3,23 +3,28 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENGINE_DIR="${UE_ENGINE_DIR:-/Volumes/RecordBoxNVMe/Epic Games/UE_5.9/Engine}"
-PROJECT_FILE="$SCRIPT_DIR/AccessibilityScout.uproject"
-SRC_PLUGIN="$SCRIPT_DIR/Plugins/EditorAccessibilityGuide"
+PLUGIN_UPLUGIN="$SCRIPT_DIR/Plugins/EditorAccessibilityGuide/EditorAccessibilityGuide.uplugin"
 DST_PLUGIN="$ENGINE_DIR/Plugins/Marketplace/EditorAccessibilityGuide"
 
-if pgrep -f "$PROJECT_FILE" >/dev/null 2>&1; then
-    echo "Error: UnrealEditor is currently running AccessibilityScout.uproject."
-    echo "Close UnrealEditor first so UnrealBuildTool writes a clean (non-hot-reload) dylib."
+if pgrep -x UnrealEditor >/dev/null 2>&1; then
+    echo "Error: UnrealEditor is currently running."
+    echo "Close UnrealEditor first so the installed Marketplace plugin can be updated cleanly."
     exit 1
 fi
 
-# Clean any stale hot-reload dylibs before building
-rm -f "$SRC_PLUGIN/Binaries/Mac/"libUnrealEditor-EditorAccessibilityGuide-[0-9]*.dylib
+# Use a canonical non-symlinked path (macOS /var -> /private/var causes UBA errors)
+STAGING_DIR="$(mktemp -d "$SCRIPT_DIR/.build_staging.XXXXXX")"
+trap 'rm -rf "$STAGING_DIR"' EXIT
 
-echo "Building AccessibilityScoutEditor..."
-"$ENGINE_DIR/Build/BatchFiles/Mac/Build.sh" AccessibilityScoutEditor Mac Development "$PROJECT_FILE"
+echo "Building standalone plugin EditorAccessibilityGuide..."
+"$ENGINE_DIR/Build/BatchFiles/RunUAT.sh" BuildPlugin \
+    -Plugin="$PLUGIN_UPLUGIN" \
+    -Package="$STAGING_DIR/EditorAccessibilityGuide" \
+    -TargetPlatforms=Mac \
+    -Rocket
 
-DYLIB_SRC="$SRC_PLUGIN/Binaries/Mac/libUnrealEditor-EditorAccessibilityGuide.dylib"
+PKG_DIR="$STAGING_DIR/EditorAccessibilityGuide"
+DYLIB_SRC="$PKG_DIR/Binaries/Mac/libUnrealEditor-EditorAccessibilityGuide.dylib"
 if [[ ! -f "$DYLIB_SRC" ]]; then
     echo "Error: Expected built dylib not found at $DYLIB_SRC"
     exit 1
@@ -28,9 +33,9 @@ fi
 echo "Installing standalone plugin to $DST_PLUGIN..."
 rm -rf "$DST_PLUGIN"
 mkdir -p "$DST_PLUGIN/Binaries/Mac"
-cp "$SRC_PLUGIN/EditorAccessibilityGuide.uplugin" "$DST_PLUGIN/"
-cp "$SRC_PLUGIN/Binaries/Mac/UnrealEditor.modules" "$DST_PLUGIN/Binaries/Mac/"
-cp "$SRC_PLUGIN/Binaries/Mac/UnrealEditor.uclasses" "$DST_PLUGIN/Binaries/Mac/"
+cp "$PKG_DIR/EditorAccessibilityGuide.uplugin" "$DST_PLUGIN/"
+cp "$PKG_DIR/Binaries/Mac/UnrealEditor.modules" "$DST_PLUGIN/Binaries/Mac/"
+cp "$PKG_DIR/Binaries/Mac/UnrealEditor.uclasses" "$DST_PLUGIN/Binaries/Mac/"
 cp "$DYLIB_SRC" "$DST_PLUGIN/Binaries/Mac/"
 
 DYLIB_DST="$DST_PLUGIN/Binaries/Mac/libUnrealEditor-EditorAccessibilityGuide.dylib"

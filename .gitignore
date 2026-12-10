@@ -1,6 +1,3 @@
-/Binaries/
-/DerivedDataCache/
-/Intermediate/
-/Saved/
+.DS_Store
 /Plugins/*/Binaries/
 /Plugins/*/Intermediate/
