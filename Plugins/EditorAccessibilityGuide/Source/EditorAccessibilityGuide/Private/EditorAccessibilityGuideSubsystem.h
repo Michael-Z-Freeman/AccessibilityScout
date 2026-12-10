@@ -5,6 +5,7 @@
 #include "ToolsetCore/ToolsetProvider.h"
 #include "EditorAccessibilityGuideSubsystem.generated.h"
 
+class FAccessibilityGuideInputProcessor;
 class SWidget;
 class SWindow;
 struct FSlateEndWindowPaintArgs;
@@ -99,9 +100,9 @@ public:
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
     FEditorMenuOpenResult OpenEditorMenu(const FString& WidgetRef, bool bOpen = true);
 
-    /** Outline one visible Slate widget by its Widget Finder ref for low-vision guidance. Leaves the target available for the user to activate. Resolve ambiguity before calling. */
+    /** Outline one visible Slate widget by its Widget Finder ref for low-vision guidance. Stays active until the user interacts with the editor UI (or until DurationSeconds elapses if > 0). */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
-    FEditorWidgetHighlightResult HighlightEditorWidget(const FString& WidgetRef, float DurationSeconds = 20.0f);
+    FEditorWidgetHighlightResult HighlightEditorWidget(const FString& WidgetRef, float DurationSeconds = 0.0f);
 
     /** Remove the active accessibility outline. Safe to call repeatedly. */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
@@ -115,8 +116,11 @@ private:
     TWeakPtr<SWindow> TargetWindow;
     double StartedAt = 0;
     double ExpiresAt = 0;
+    bool bPendingClearFromInput = false;
     FDelegateHandle TickHandle;
     FDelegateHandle PaintHandle;
+    TSharedPtr<FAccessibilityGuideInputProcessor> InputProcessor;
 
+    friend class FAccessibilityGuideInputProcessor;
     friend class FEditorAccessibilityGuideTest;
 };

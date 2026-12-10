@@ -1,6 +1,7 @@
 #include "EditorAccessibilityGuideSubsystem.h"
 
 #include "Editor.h"
+#include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UICommandInfo.h"
@@ -313,6 +314,28 @@ FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenEditorMenu(const F
     return {true, {}};
 }
 
+class FAccessibilityGuideInputProcessor final : public IInputProcessor
+{
+public:
+    explicit FAccessibilityGuideInputProcessor(UEditorAccessibilityGuideSubsystem* InOwner) : Owner(InOwner) {}
+    void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override {}
+    bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent&) override { MarkInteracted(); return false; }
+    bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
+    bool HandleMouseButtonDoubleClickEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
+    bool HandleMouseWheelOrGestureEvent(FSlateApplication&, const FPointerEvent&, const FPointerEvent*) override { MarkInteracted(); return false; }
+    const TCHAR* GetDebugName() const override { return TEXT("EditorAccessibilityGuideInput"); }
+
+private:
+    void MarkInteracted()
+    {
+        if (UEditorAccessibilityGuideSubsystem* Sub = Owner.Get())
+        {
+            Sub->bPendingClearFromInput = true;
+        }
+    }
+    TWeakObjectPtr<UEditorAccessibilityGuideSubsystem> Owner;
+};
+
 FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditorWidget(
     const FString& WidgetRef, float DurationSeconds)
 {
@@ -320,9 +343,9 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
     {
         return {false, TEXT("The editor Slate UI is unavailable.")};
     }
-    if (!FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f)
+    if (!FMath::IsFinite(DurationSeconds) || DurationSeconds < 0.0f)
     {
-        return {false, TEXT("DurationSeconds must be a finite, positive number.")};
+        return {false, TEXT("DurationSeconds must be a finite, non-negative number (0 = until user interacts).")};
     }
 
     const TSharedPtr<SWidget> Widget = UE::WidgetHelper::FWidgetRefCache::Get().ResolveRef(FStringView(WidgetRef));
@@ -354,7 +377,8 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
     Target = Widget;
     TargetWindow = Window;
     StartedAt = FPlatformTime::Seconds();
-    ExpiresAt = StartedAt + DurationSeconds;
+    ExpiresAt = DurationSeconds > 0.0f ? (StartedAt + DurationSeconds) : 0.0;
+    bPendingClearFromInput = false;
     if (!TickHandle.IsValid())
     {
         TickHandle = FSlateApplication::Get().OnPostTick().AddUObject(this, &ThisClass::OnPostTick);
@@ -362,6 +386,11 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
         PRAGMA_DISABLE_DEPRECATION_WARNINGS
         PaintHandle = FSlateCoreDelegates::OnEndWindowPaint().AddUObject(this, &ThisClass::OnEndWindowPaint);
         PRAGMA_ENABLE_DEPRECATION_WARNINGS
+    }
+    if (!InputProcessor)
+    {
+        InputProcessor = MakeShared<FAccessibilityGuideInputProcessor>(this);
+        FSlateApplication::Get().RegisterInputPreProcessor(InputProcessor);
     }
     if (PreviousWindow.IsValid() && PreviousWindow != TargetWindow)
     {
@@ -386,6 +415,12 @@ void UEditorAccessibilityGuideSubsystem::ClearEditorWidgetHighlight()
         FSlateCoreDelegates::OnEndWindowPaint().Remove(PaintHandle);
         PRAGMA_ENABLE_DEPRECATION_WARNINGS
     }
+    if (InputProcessor && FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().UnregisterInputPreProcessor(InputProcessor);
+    }
+    InputProcessor.Reset();
+    bPendingClearFromInput = false;
     TickHandle.Reset();
     PaintHandle.Reset();
     Target.Reset();
@@ -402,7 +437,7 @@ void UEditorAccessibilityGuideSubsystem::Deinitialize()
 void UEditorAccessibilityGuideSubsystem::OnPostTick(float DeltaTime)
 {
     const TSharedPtr<SWidget> Widget = Target.Pin();
-    if (!Widget || FPlatformTime::Seconds() >= ExpiresAt)
+    if (!Widget || bPendingClearFromInput || (ExpiresAt > 0.0 && FPlatformTime::Seconds() >= ExpiresAt))
     {
         ClearEditorWidgetHighlight();
         return;
@@ -418,7 +453,7 @@ void UEditorAccessibilityGuideSubsystem::OnPostTick(float DeltaTime)
 
 void UEditorAccessibilityGuideSubsystem::OnEndWindowPaint(const FSlateEndWindowPaintArgs& Args)
 {
-    if (!IsInGameThread() || FPlatformTime::Seconds() >= ExpiresAt || TargetWindow.Pin().Get() != &Args.Window)
+    if (!IsInGameThread() || bPendingClearFromInput || (ExpiresAt > 0.0 && FPlatformTime::Seconds() >= ExpiresAt) || TargetWindow.Pin().Get() != &Args.Window)
     {
         return;
     }
