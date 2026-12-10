@@ -15,6 +15,7 @@
 #include "UObject/UObjectIterator.h"
 #include "WHRefCache.h"
 #include "Widgets/Input/SMenuAnchor.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SWindow.h"
 
 namespace
@@ -106,6 +107,29 @@ namespace
             }
         }
         return nullptr;
+    }
+
+    bool ScrollAncestorsIntoView(const TSharedRef<SWidget>& Widget)
+    {
+        bool bScrolledAny = false;
+        FWidgetPath Path;
+        if (!FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) || !Path.IsValid())
+        {
+            return false;
+        }
+        static const FName ScrollBoxType(TEXT("SScrollBox"));
+        for (int32 Index = Path.Widgets.Num() - 2; Index >= 0; --Index)
+        {
+            const TSharedRef<SWidget>& Ancestor = Path.Widgets[Index].Widget;
+            if (Ancestor->GetType() == ScrollBoxType)
+            {
+                const TSharedRef<SScrollBox> ScrollBox = StaticCastSharedRef<SScrollBox>(Ancestor);
+                ScrollBox->ScrollDescendantIntoView(Widget, false, EDescendantScrollDestination::Center, 8.0f);
+                ScrollBox->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+                bScrolledAny = true;
+            }
+        }
+        return bScrolledAny;
     }
 
     int32 ScoreMenuMatch(const FEditorMenuItemMatch& Item, const TArray<FString>& Tokens, const FString& FullQuery)
@@ -318,7 +342,10 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
     }
     if (!HasVisiblePaintBounds(*Widget, Window->GetWindowGeometryInWindow()))
     {
-        return {false, TEXT("The widget is outside the visible area. Scroll it into view and query again.")};
+        if (!ScrollAncestorsIntoView(Widget.ToSharedRef()))
+        {
+            return {false, TEXT("The widget is outside the visible area. Scroll it into view and query again.")};
+        }
     }
 
     const TWeakPtr<SWindow> PreviousWindow = TargetWindow;
