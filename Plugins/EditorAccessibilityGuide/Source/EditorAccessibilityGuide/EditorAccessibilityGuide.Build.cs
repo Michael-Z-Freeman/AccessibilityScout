@@ -1,0 +1,13 @@
+using UnrealBuildTool;
+
+public class EditorAccessibilityGuide : ModuleRules
+{
+    public EditorAccessibilityGuide(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        PrivateDependencyModuleNames.AddRange(new[] {
+            "Core", "CoreUObject", "EditorSubsystem", "Engine", "Slate", "SlateCore", "ToolsetCore",
+            "SlateInspectorToolset", "ToolsetRegistry", "UnrealEd", "WidgetHelper"
+        });
+    }
+}
