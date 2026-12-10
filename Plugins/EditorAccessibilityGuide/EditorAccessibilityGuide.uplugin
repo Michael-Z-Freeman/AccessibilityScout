@@ -10,7 +10,7 @@
     {
       "Name": "EditorAccessibilityGuide",
       "Type": "Editor",
-      "LoadingPhase": "Default",
+      "LoadingPhase": "PostEngineInit",
       "PlatformAllowList": ["Mac"]
     }
   ],
