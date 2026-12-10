@@ -113,6 +113,7 @@ private:
 
     TWeakPtr<SWidget> Target;
     TWeakPtr<SWindow> TargetWindow;
+    double StartedAt = 0;
     double ExpiresAt = 0;
     FDelegateHandle TickHandle;
     FDelegateHandle PaintHandle;

@@ -353,7 +353,8 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
 
     Target = Widget;
     TargetWindow = Window;
-    ExpiresAt = FPlatformTime::Seconds() + DurationSeconds;
+    StartedAt = FPlatformTime::Seconds();
+    ExpiresAt = StartedAt + DurationSeconds;
     if (!TickHandle.IsValid())
     {
         TickHandle = FSlateApplication::Get().OnPostTick().AddUObject(this, &ThisClass::OnPostTick);
@@ -410,7 +411,9 @@ void UEditorAccessibilityGuideSubsystem::OnPostTick(float DeltaTime)
     if (!Window || Window != TargetWindow.Pin())
     {
         ClearEditorWidgetHighlight();
+        return;
     }
+    RequestRepaint(Window, Widget);
 }
 
 void UEditorAccessibilityGuideSubsystem::OnEndWindowPaint(const FSlateEndWindowPaintArgs& Args)
@@ -431,6 +434,13 @@ void UEditorAccessibilityGuideSubsystem::OnEndWindowPaint(const FSlateEndWindowP
         return;
     }
 
+    const double Now = FPlatformTime::Seconds();
+    const float Pulse = 0.5f + 0.5f * FMath::Sin(static_cast<float>((Now - StartedAt) * 3.0));
+    const FLinearColor DeepPink(1.0f, 0.12f, 0.58f, 1.0f);
+    const FLinearColor BrightPink(1.0f, 0.65f, 0.85f, 1.0f);
+    const FLinearColor PulseColor = FMath::Lerp(DeepPink, BrightPink, Pulse);
+    const FLinearColor OuterColor(0.05f, 0.0f, 0.04f, 1.0f);
+
     const TArray<FVector2f> Points = {{0, 0}, {Size.X, 0}, Size, {0, Size.Y}, {0, 0}};
     const FPaintGeometry PaintGeometry = Geometry.ToPaintGeometry();
     const float Scale = Geometry.GetAccumulatedLayoutTransform().GetScale();
@@ -440,9 +450,9 @@ void UEditorAccessibilityGuideSubsystem::OnEndWindowPaint(const FSlateEndWindowP
         Args.OutDrawElements.GetClippingManager().PushClippingState(*Clip);
     }
     FSlateDrawElement::MakeLines(Args.OutDrawElements, ++Args.InOutLayerId, PaintGeometry,
-        Points, ESlateDrawEffect::None, FLinearColor::Black, true, 8.0f * Scale);
+        Points, ESlateDrawEffect::None, OuterColor, true, 8.0f * Scale);
     FSlateDrawElement::MakeLines(Args.OutDrawElements, ++Args.InOutLayerId, PaintGeometry,
-        Points, ESlateDrawEffect::None, FLinearColor::White, true, 4.0f * Scale);
+        Points, ESlateDrawEffect::None, PulseColor, true, (4.0f + 1.5f * Pulse) * Scale);
     if (Clip)
     {
         Args.OutDrawElements.PopClip();
