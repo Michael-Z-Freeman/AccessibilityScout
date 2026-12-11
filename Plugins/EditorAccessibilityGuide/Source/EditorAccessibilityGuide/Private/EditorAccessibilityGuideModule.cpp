@@ -9,6 +9,7 @@ class FEditorAccessibilityGuideModule : public IModuleInterface
 public:
 	void StartupModule() override
 	{
+		// Requires LoadingPhase = PostEngineInit in the .uplugin so ToolsetRegistry is initialized before registration.
 		UToolsetRegistry::RegisterToolsetClass(UEditorAccessibilityGuideSubsystem::StaticClass());
 	}
 

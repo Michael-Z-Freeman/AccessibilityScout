@@ -61,6 +61,7 @@ namespace
 
 	void RequestRepaint(const TWeakPtr<SWindow>& WeakWindow, const TWeakPtr<SWidget>& WeakWidget = nullptr)
 	{
+		// Invalidate both the target widget and its owning window so highlights appear/clear immediately even on idle panels.
 		if (const TSharedPtr<SWidget> Widget = WeakWidget.Pin())
 		{
 			Widget->Invalidate(EInvalidateWidgetReason::Paint);
@@ -103,6 +104,7 @@ namespace
 
 	TSharedPtr<SMenuAnchor> ResolveMenuAnchor(const TSharedRef<SWidget>& Widget)
 	{
+		// Search descendants first (e.g. SMenuEntryBlock -> SMenuAnchor), then walk up ancestors (e.g. SButton -> SComboButton).
 		if (TSharedPtr<SMenuAnchor> Descendant = FindDescendantMenuAnchor(Widget))
 		{
 			return Descendant;
@@ -147,6 +149,7 @@ namespace
 
 	bool IsTableViewLike(const SWidget& Widget)
 	{
+		// Only cast verified STableViewBase subclasses; container widgets like SBorder around SListPanel must never be cast.
 		const FString TypeStr = Widget.GetTypeAsString();
 		return TypeStr == TEXT("STableViewBase")
 			|| TypeStr == TEXT("SListView")
@@ -370,6 +373,7 @@ FEditorMenuSearchResult UEditorAccessibilityGuideSubsystem::SearchEditorMenuItem
 				{
 					continue;
 				}
+				// Bound TAttribute delegates can dereference menu-context objects that do not exist during a static registry scan.
 				auto SafeGetText = [](const TAttribute<FText>& Attr) -> FString
 				{
 					return (!Attr.IsBound() && Attr.IsSet()) ? Attr.Get().ToString() : FString();
@@ -472,6 +476,7 @@ FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenEditorMenu(const F
 		return {false, TEXT("The widget is not an SMenuAnchor/SComboButton and has no enclosing or child menu anchor.")};
 	}
 
+	// Programmatically open without moving the OS cursor or stealing focus (bFocusMenu = false).
 	MenuAnchor->SetIsOpen(bOpen, false);
 	RequestRepaint(Window, MenuAnchor);
 	return {true, {}};
@@ -505,6 +510,7 @@ FEditorRevealResult UEditorAccessibilityGuideSubsystem::RevealActorInOutliner(co
 		return {false, TEXT("No active Scene Outliner was found."), {}};
 	}
 
+	// Select and frame via GEditor first so collapsed parent folders in the Scene Outliner expand automatically.
 	FString Matched;
 	if (UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr)
 	{
@@ -620,6 +626,7 @@ FEditorScrollToItemResult UEditorAccessibilityGuideSubsystem::ScrollPaneToItem(
 			return {true, {}, OutRef, MatchedText};
 		}
 
+		// STableViewBase virtualizes off-screen rows; step through the list and Tick() each page until the target materializes.
 		const TSharedRef<STableViewBase> TableView = StaticCastSharedRef<STableViewBase>(Candidate.Widget.ToSharedRef());
 		const float OriginalOffset = TableView->GetScrollOffset();
 		const double Now = FSlateApplication::Get().GetCurrentTime();
@@ -675,6 +682,10 @@ FEditorScrollToItemResult UEditorAccessibilityGuideSubsystem::ScrollPaneToItem(
 	return {false, FString::Printf(TEXT("No item matching '%s' was found in %d scrollable pane(s)."), *Needle, Candidates.Num()), {}, {}};
 }
 
+/**
+ * Passive Slate input listener that dismisses the active highlight when the user interacts with the editor UI.
+ * Deliberately ignores mouse moves, hover tooltips, wheel/trackpad gestures, and Cmd/modifier shortcuts (e.g. Cmd+Tab).
+ */
 class FAccessibilityGuideInputProcessor final : public IInputProcessor
 {
 public:
@@ -695,6 +706,7 @@ public:
 private:
 	void MarkInteracted()
 	{
+		// Defer clearing to OnPostTick rather than unregistering the processor mid-dispatch.
 		if (UEditorAccessibilityGuideSubsystem* Sub = Owner.Get())
 		{
 			Sub->bPendingClearFromInput = true;
@@ -815,6 +827,7 @@ void UEditorAccessibilityGuideSubsystem::OnPostTick(float DeltaTime)
 		ClearEditorWidgetHighlight();
 		return;
 	}
+	// Keep repainting each tick so the pink outline pulses smoothly even when the cursor is stationary.
 	RequestRepaint(Window, Widget);
 }
 
@@ -836,6 +849,7 @@ void UEditorAccessibilityGuideSubsystem::OnEndWindowPaint(const FSlateEndWindowP
 		return;
 	}
 
+	// Smoothly pulse between deep and bright pink over a ~2.1s sine cycle with a dark outer border for contrast.
 	const double Now = FPlatformTime::Seconds();
 	const float Pulse = 0.5f + 0.5f * FMath::Sin(static_cast<float>((Now - StartedAt) * 3.0));
 	const FLinearColor DeepPink(1.0f, 0.12f, 0.58f, 1.0f);
