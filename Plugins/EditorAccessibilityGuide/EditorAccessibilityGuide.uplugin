@@ -10,14 +10,13 @@
     {
       "Name": "EditorAccessibilityGuide",
       "Type": "Editor",
-      "LoadingPhase": "PostEngineInit",
-      "PlatformAllowList": ["Mac"]
+      "LoadingPhase": "PostEngineInit"
     }
   ],
   "Plugins": [
     {"Name": "ToolsetRegistry", "Enabled": true},
-    {"Name": "WidgetHelper", "Enabled": true, "TargetAllowList": ["Editor"], "PlatformAllowList": ["Mac"]},
-    {"Name": "WidgetFinder", "Enabled": true, "TargetAllowList": ["Editor"], "PlatformAllowList": ["Mac"]},
-    {"Name": "SlateInspectorToolset", "Enabled": true, "TargetAllowList": ["Editor"], "PlatformAllowList": ["Mac"]}
+    {"Name": "WidgetHelper", "Enabled": true, "TargetAllowList": ["Editor"]},
+    {"Name": "WidgetFinder", "Enabled": true, "TargetAllowList": ["Editor"]},
+    {"Name": "SlateInspectorToolset", "Enabled": true, "TargetAllowList": ["Editor"]}
   ]
 }
