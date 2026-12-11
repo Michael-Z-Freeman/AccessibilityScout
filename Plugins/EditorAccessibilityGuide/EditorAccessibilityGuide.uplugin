@@ -5,6 +5,8 @@
   "FriendlyName": "Editor Accessibility Guide",
   "Description": "Shows a high-contrast outline around a live editor widget through the official AI tool registry.",
   "Category": "Editor",
+  "IsBetaVersion": false,
+  "IsExperimentalVersion": true,
   "EnabledByDefault": true,
   "Modules": [
     {
