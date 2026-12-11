@@ -420,7 +420,14 @@ class FAccessibilityGuideInputProcessor final : public IInputProcessor
 public:
     explicit FAccessibilityGuideInputProcessor(UEditorAccessibilityGuideSubsystem* InOwner) : Owner(InOwner) {}
     void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override {}
-    bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent&) override { MarkInteracted(); return false; }
+    bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& InKeyEvent) override
+    {
+        if (!InKeyEvent.GetKey().IsModifierKey() && !InKeyEvent.IsCommandDown())
+        {
+            MarkInteracted();
+        }
+        return false;
+    }
     bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
     bool HandleMouseButtonDoubleClickEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
     const TCHAR* GetDebugName() const override { return TEXT("EditorAccessibilityGuideInput"); }
