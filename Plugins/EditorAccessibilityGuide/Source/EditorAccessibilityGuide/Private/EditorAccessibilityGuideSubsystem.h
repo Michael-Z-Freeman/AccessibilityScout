@@ -158,7 +158,7 @@ public:
 	void Deinitialize() override;
 
 	/** Search registered Unreal Editor menus and UI commands by label, tooltip, name, or menu path to discover where an item lives before opening menus. */
-	UFUNCTION(meta = (AICallable, AIAccessMode = "ReadOnly"), Category = "Editor Accessibility")
+	UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "Editor Accessibility")
 	FEditorMenuSearchResult SearchEditorMenuItems(const FString& Query, int32 MaxResults = 30);
 
 	/** Programmatically open or close a menu, combo button, or submenu by its Widget Finder ref without moving the mouse cursor. */
