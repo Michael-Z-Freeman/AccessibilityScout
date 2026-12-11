@@ -143,78 +143,91 @@ namespace
         return bScrolledAny;
     }
 
-    bool IsTableViewLike(const SWidget& Widget)
+    struct FScrollableCandidate
     {
-        const FString TypeStr = Widget.GetTypeAsString();
-        return TypeStr == TEXT("STableViewBase")
-            || TypeStr == TEXT("SListView")
-            || TypeStr == TEXT("STreeView")
-            || TypeStr == TEXT("STileView")
-            || TypeStr == TEXT("SDetailTree")
-            || TypeStr == TEXT("SSceneOutlinerTreeView")
-            || TypeStr.EndsWith(TEXT("TreeView"))
-            || TypeStr.EndsWith(TEXT("ListView"))
-            || TypeStr.EndsWith(TEXT("TileView"));
-    }
+        TSharedPtr<SWidget> Widget;
+        bool bIsTableView = false;
+    };
 
-    bool IsScrollBoxLike(const SWidget& Widget)
+    void CollectScrollableCandidates(
+        const TSharedRef<SWidget>& Root,
+        const TArray<TSharedRef<SWidget>>& Ancestors,
+        TArray<FScrollableCandidate>& OutCandidates)
     {
+        static const FName ListPanelType(TEXT("SListPanel"));
         static const FName ScrollBoxType(TEXT("SScrollBox"));
-        return Widget.GetType() == ScrollBoxType;
-    }
+        static const FName VerticalBoxType(TEXT("SVerticalBox"));
+        static const FName HorizontalBoxType(TEXT("SHorizontalBox"));
 
-    TSharedPtr<SWidget> FindDescendantScrollable(const TSharedRef<SWidget>& Root, bool& bOutIsTableView)
-    {
-        if (IsTableViewLike(*Root))
+        const FName Type = Root->GetType();
+        if (Type == ListPanelType && Ancestors.Num() >= 1)
         {
-            bOutIsTableView = true;
-            return Root;
+            TSharedPtr<SWidget> TableView;
+            const TSharedRef<SWidget>& DirectParent = Ancestors.Last();
+            if (DirectParent->GetType() != VerticalBoxType && DirectParent->GetType() != HorizontalBoxType)
+            {
+                TableView = DirectParent;
+            }
+            else if (Ancestors.Num() >= 4)
+            {
+                TableView = Ancestors[Ancestors.Num() - 4];
+            }
+            if (TableView)
+            {
+                const bool bAlreadyAdded = OutCandidates.ContainsByPredicate([&TableView](const FScrollableCandidate& C)
+                {
+                    return C.Widget == TableView;
+                });
+                if (!bAlreadyAdded)
+                {
+                    OutCandidates.Add({TableView, true});
+                }
+            }
+            return;
         }
-        if (IsScrollBoxLike(*Root))
+        if (Type == ScrollBoxType)
         {
-            bOutIsTableView = false;
-            return Root;
+            OutCandidates.Add({Root, false});
         }
+
         FChildren* Children = const_cast<SWidget&>(*Root).GetChildren();
         if (!Children)
         {
-            return nullptr;
+            return;
         }
+        TArray<TSharedRef<SWidget>> NextAncestors = Ancestors;
+        NextAncestors.Add(Root);
         for (int32 Index = 0; Index < Children->Num(); ++Index)
         {
-            if (TSharedPtr<SWidget> Found = FindDescendantScrollable(Children->GetChildAt(Index), bOutIsTableView))
-            {
-                return Found;
-            }
+            CollectScrollableCandidates(Children->GetChildAt(Index), NextAncestors, OutCandidates);
         }
-        return nullptr;
     }
 
-    TSharedPtr<SWidget> ResolveScrollablePane(const TSharedRef<SWidget>& Widget, bool& bOutIsTableView)
+    void ResolveScrollableCandidates(const TSharedRef<SWidget>& Widget, TArray<FScrollableCandidate>& OutCandidates)
     {
-        if (TSharedPtr<SWidget> Descendant = FindDescendantScrollable(Widget, bOutIsTableView))
-        {
-            return Descendant;
-        }
+        TArray<TSharedRef<SWidget>> Ancestors;
         FWidgetPath Path;
         if (FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) && Path.IsValid())
         {
-            for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
+            for (int32 Index = 0; Index < Path.Widgets.Num() - 1; ++Index)
             {
-                const TSharedRef<SWidget>& Ancestor = Path.Widgets[Index].Widget;
-                if (IsTableViewLike(*Ancestor))
-                {
-                    bOutIsTableView = true;
-                    return Ancestor;
-                }
-                if (IsScrollBoxLike(*Ancestor))
-                {
-                    bOutIsTableView = false;
-                    return Ancestor;
-                }
+                Ancestors.Add(Path.Widgets[Index].Widget);
             }
         }
-        return nullptr;
+        CollectScrollableCandidates(Widget, Ancestors, OutCandidates);
+        if (OutCandidates.Num() > 0)
+        {
+            return;
+        }
+        static const FName ScrollBoxType(TEXT("SScrollBox"));
+        for (int32 Index = Ancestors.Num() - 1; Index >= 0; --Index)
+        {
+            if (Ancestors[Index]->GetType() == ScrollBoxType)
+            {
+                OutCandidates.Add({Ancestors[Index], false});
+                break;
+            }
+        }
     }
 
     bool WidgetMatchesText(const SWidget& Widget, const FString& Needle, FString& OutMatchedText)
@@ -584,78 +597,83 @@ FEditorScrollToItemResult UEditorAccessibilityGuideSubsystem::ScrollPaneToItem(
         return {false, TEXT("The pane is hidden or detached."), {}, {}};
     }
 
-    bool bIsTableView = false;
-    const TSharedPtr<SWidget> Scrollable = ResolveScrollablePane(Widget.ToSharedRef(), bIsTableView);
-    if (!Scrollable)
+    TArray<FScrollableCandidate> Candidates;
+    ResolveScrollableCandidates(Widget.ToSharedRef(), Candidates);
+    if (Candidates.Num() == 0)
     {
         return {false, TEXT("No SScrollBox or STableViewBase was found at or under PaneWidgetRef."), {}, {}};
     }
 
-    FString MatchedText;
-    if (!bIsTableView)
+    for (const FScrollableCandidate& Candidate : Candidates)
     {
-        const TSharedRef<SScrollBox> ScrollBox = StaticCastSharedRef<SScrollBox>(Scrollable.ToSharedRef());
-        const TSharedPtr<SWidget> Found = FindMatchingDescendant(ScrollBox, Needle, nullptr, MatchedText);
+        FString MatchedText;
+        if (!Candidate.bIsTableView)
+        {
+            const TSharedRef<SScrollBox> ScrollBox = StaticCastSharedRef<SScrollBox>(Candidate.Widget.ToSharedRef());
+            const TSharedPtr<SWidget> Found = FindMatchingDescendant(ScrollBox, Needle, nullptr, MatchedText);
+            if (!Found)
+            {
+                continue;
+            }
+            ScrollBox->ScrollDescendantIntoView(Found, false, EDescendantScrollDestination::Center, 8.0f);
+            ScrollBox->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+            const FString OutRef = UE::WidgetHelper::FWidgetRefCache::Get().GetOrAssignRef(Found.ToSharedRef(), TEXT("guide")).ToString();
+            return {true, {}, OutRef, MatchedText};
+        }
+
+        const TSharedRef<STableViewBase> TableView = StaticCastSharedRef<STableViewBase>(Candidate.Widget.ToSharedRef());
+        const float OriginalOffset = TableView->GetScrollOffset();
+        const double Now = FSlateApplication::Get().GetCurrentTime();
+        auto TickTable = [&TableView, Now]()
+        {
+            TableView->Tick(TableView->GetPaintSpaceGeometry(), Now, 0.016f);
+        };
+
+        TSharedPtr<SWidget> Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
         if (!Found)
         {
-            return {false, FString::Printf(TEXT("No item matching '%s' was found in the scroll box."), *Needle), {}, {}};
+            TableView->ScrollToTop();
+            TickTable();
+            Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
+
+            constexpr int32 MaxSteps = 200;
+            const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
+            for (int32 Step = 0; !Found && Step < MaxSteps; ++Step)
+            {
+                const float PrevOffset = TableView->GetScrollOffset();
+                TableView->AddScrollOffset(StepItems, true);
+                TickTable();
+                Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
+                if (!Found && FMath::IsNearlyEqual(TableView->GetScrollOffset(), PrevOffset, 0.01f))
+                {
+                    break;
+                }
+            }
         }
-        ScrollBox->ScrollDescendantIntoView(Found, false, EDescendantScrollDestination::Center, 8.0f);
-        ScrollBox->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+
+        if (!Found)
+        {
+            TableView->SetScrollOffset(OriginalOffset);
+            TickTable();
+            continue;
+        }
+
+        const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
+        const float FoundOffset = TableView->GetScrollOffset();
+        TableView->SetScrollOffset(FMath::Max(0.0f, FoundOffset - StepItems * 0.25f));
+        TickTable();
+        if (TSharedPtr<SWidget> ReFound = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText))
+        {
+            Found = ReFound;
+        }
+        TableView->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+        RequestRepaint(Window, TableView);
+
         const FString OutRef = UE::WidgetHelper::FWidgetRefCache::Get().GetOrAssignRef(Found.ToSharedRef(), TEXT("guide")).ToString();
         return {true, {}, OutRef, MatchedText};
     }
 
-    const TSharedRef<STableViewBase> TableView = StaticCastSharedRef<STableViewBase>(Scrollable.ToSharedRef());
-    const float OriginalOffset = TableView->GetScrollOffset();
-    const double Now = FSlateApplication::Get().GetCurrentTime();
-    auto TickTable = [&TableView, Now]()
-    {
-        TableView->Tick(TableView->GetPaintSpaceGeometry(), Now, 0.016f);
-    };
-
-    TSharedPtr<SWidget> Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-    if (!Found)
-    {
-        TableView->ScrollToTop();
-        TickTable();
-        Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-
-        constexpr int32 MaxSteps = 200;
-        const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
-        for (int32 Step = 0; !Found && Step < MaxSteps; ++Step)
-        {
-            const float PrevOffset = TableView->GetScrollOffset();
-            TableView->AddScrollOffset(StepItems, true);
-            TickTable();
-            Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-            if (!Found && FMath::IsNearlyEqual(TableView->GetScrollOffset(), PrevOffset, 0.01f))
-            {
-                break;
-            }
-        }
-    }
-
-    if (!Found)
-    {
-        TableView->SetScrollOffset(OriginalOffset);
-        TickTable();
-        return {false, FString::Printf(TEXT("No item matching '%s' was found in the table/tree view."), *Needle), {}, {}};
-    }
-
-    const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
-    const float FoundOffset = TableView->GetScrollOffset();
-    TableView->SetScrollOffset(FMath::Max(0.0f, FoundOffset - StepItems * 0.25f));
-    TickTable();
-    if (TSharedPtr<SWidget> ReFound = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText))
-    {
-        Found = ReFound;
-    }
-    TableView->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
-    RequestRepaint(Window, TableView);
-
-    const FString OutRef = UE::WidgetHelper::FWidgetRefCache::Get().GetOrAssignRef(Found.ToSharedRef(), TEXT("guide")).ToString();
-    return {true, {}, OutRef, MatchedText};
+    return {false, FString::Printf(TEXT("No item matching '%s' was found in %d scrollable pane(s)."), *Needle, Candidates.Num()), {}, {}};
 }
 
 class FAccessibilityGuideInputProcessor final : public IInputProcessor
