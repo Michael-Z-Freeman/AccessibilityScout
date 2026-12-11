@@ -1,6 +1,7 @@
 #include "EditorAccessibilityGuideSubsystem.h"
 
 #include "Editor.h"
+#include "EngineUtils.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Commands/InputBindingManager.h"
@@ -349,6 +350,37 @@ FEditorRevealResult UEditorAccessibilityGuideSubsystem::RevealActorInOutliner(co
     }
 
     FString Matched;
+    if (UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr)
+    {
+        AActor* ExactMatch = nullptr;
+        AActor* PartialMatch = nullptr;
+        for (TActorIterator<AActor> It(EditorWorld); It; ++It)
+        {
+            AActor* Actor = *It;
+            if (!IsValid(Actor))
+            {
+                continue;
+            }
+            const FString Label = Actor->GetActorLabel();
+            if (Label.Equals(Trimmed, ESearchCase::IgnoreCase))
+            {
+                ExactMatch = Actor;
+                break;
+            }
+            if (!PartialMatch && Label.Contains(Trimmed, ESearchCase::IgnoreCase))
+            {
+                PartialMatch = Actor;
+            }
+        }
+        if (AActor* TargetActor = ExactMatch ? ExactMatch : PartialMatch)
+        {
+            GEditor->SelectNone(false, true, false);
+            GEditor->SelectActor(TargetActor, true, true, true);
+            Outliner->FrameSelectedItems();
+            return {true, {}, TargetActor->GetActorLabel()};
+        }
+    }
+
     Outliner->SetSelection([&Trimmed, &Matched](ISceneOutlinerTreeItem& Item)
     {
         const FString Display = Item.GetDisplayString();
@@ -391,7 +423,6 @@ public:
     bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent&) override { MarkInteracted(); return false; }
     bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
     bool HandleMouseButtonDoubleClickEvent(FSlateApplication&, const FPointerEvent&) override { MarkInteracted(); return false; }
-    bool HandleMouseWheelOrGestureEvent(FSlateApplication&, const FPointerEvent&, const FPointerEvent*) override { MarkInteracted(); return false; }
     const TCHAR* GetDebugName() const override { return TEXT("EditorAccessibilityGuideInput"); }
 
 private:
