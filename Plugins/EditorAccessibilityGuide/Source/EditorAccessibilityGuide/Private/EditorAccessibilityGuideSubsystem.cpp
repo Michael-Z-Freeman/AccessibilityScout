@@ -143,6 +143,21 @@ namespace
         return bScrolledAny;
     }
 
+    bool IsTableViewLike(const SWidget& Widget)
+    {
+        const FString TypeStr = Widget.GetTypeAsString();
+        return TypeStr == TEXT("STableViewBase")
+            || TypeStr == TEXT("SListView")
+            || TypeStr == TEXT("STreeView")
+            || TypeStr == TEXT("STileView")
+            || TypeStr == TEXT("SDetailTree")
+            || TypeStr == TEXT("SSceneOutlinerTreeView")
+            || TypeStr == TEXT("SPropertyTree")
+            || TypeStr.EndsWith(TEXT("TreeView"))
+            || TypeStr.EndsWith(TEXT("ListView"))
+            || TypeStr.EndsWith(TEXT("TileView"));
+    }
+
     struct FScrollableCandidate
     {
         TSharedPtr<SWidget> Widget;
@@ -154,38 +169,20 @@ namespace
         const TArray<TSharedRef<SWidget>>& Ancestors,
         TArray<FScrollableCandidate>& OutCandidates)
     {
-        static const FName ListPanelType(TEXT("SListPanel"));
         static const FName ScrollBoxType(TEXT("SScrollBox"));
-        static const FName VerticalBoxType(TEXT("SVerticalBox"));
-        static const FName HorizontalBoxType(TEXT("SHorizontalBox"));
 
-        const FName Type = Root->GetType();
-        if (Type == ListPanelType && Ancestors.Num() >= 1)
+        if (IsTableViewLike(*Root))
         {
-            TSharedPtr<SWidget> TableView;
-            const TSharedRef<SWidget>& DirectParent = Ancestors.Last();
-            if (DirectParent->GetType() != VerticalBoxType && DirectParent->GetType() != HorizontalBoxType)
+            const bool bAlreadyAdded = OutCandidates.ContainsByPredicate([&Root](const FScrollableCandidate& C)
             {
-                TableView = DirectParent;
-            }
-            else if (Ancestors.Num() >= 4)
+                return C.Widget == Root;
+            });
+            if (!bAlreadyAdded)
             {
-                TableView = Ancestors[Ancestors.Num() - 4];
+                OutCandidates.Add({Root, true});
             }
-            if (TableView)
-            {
-                const bool bAlreadyAdded = OutCandidates.ContainsByPredicate([&TableView](const FScrollableCandidate& C)
-                {
-                    return C.Widget == TableView;
-                });
-                if (!bAlreadyAdded)
-                {
-                    OutCandidates.Add({TableView, true});
-                }
-            }
-            return;
         }
-        if (Type == ScrollBoxType)
+        else if (Root->GetType() == ScrollBoxType)
         {
             OutCandidates.Add({Root, false});
         }
