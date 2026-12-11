@@ -50,6 +50,24 @@ struct FEditorRevealResult
 };
 
 USTRUCT()
+struct FEditorScrollToItemResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    bool bSuccess = false;
+
+    UPROPERTY()
+    FString ErrorMessage;
+
+    UPROPERTY()
+    FString MatchedWidgetRef;
+
+    UPROPERTY()
+    FString MatchedText;
+};
+
+USTRUCT()
 struct FEditorMenuItemMatch
 {
     GENERATED_BODY()
@@ -122,6 +140,10 @@ public:
     /** Expand parent folders and scroll the Scene Outliner directly to an actor or folder by label without typing into the search box. */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
     FEditorRevealResult RevealActorInOutliner(const FString& ItemLabel);
+
+    /** Programmatically scroll any SScrollBox or virtualized STableViewBase (Details, ListView, TreeView, TileView, Outliner, etc.) to an item matching ItemText without filtering or moving the mouse cursor, returning a highlightable WidgetRef. */
+    UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
+    FEditorScrollToItemResult ScrollPaneToItem(const FString& PaneWidgetRef, const FString& ItemText);
 
     /** Outline one visible Slate widget by its Widget Finder ref for low-vision guidance. Stays active until the user interacts with the editor UI (or until DurationSeconds elapses if > 0). */
     UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
