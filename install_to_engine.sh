@@ -33,8 +33,20 @@ fi
 echo "Installing standalone plugin to $DST_PLUGIN..."
 rm -rf "$DST_PLUGIN"
 mkdir -p "$DST_PLUGIN/Binaries/Mac"
-# Copy our source .uplugin (BuildPlugin strips EnabledByDefault: true)
-cp "$PLUGIN_UPLUGIN" "$DST_PLUGIN/"
+# Merge EnabledByDefault: true into BuildPlugin's packaged .uplugin (which sets Installed: true)
+python3 -c '
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+data["EnabledByDefault"] = True
+with open(sys.argv[2], "w") as f:
+    json.dump(data, f, indent="\t")
+    f.write("\n")
+' "$PKG_DIR/EditorAccessibilityGuide.uplugin" "$DST_PLUGIN/EditorAccessibilityGuide.uplugin"
+cp -R "$PKG_DIR/Source" "$DST_PLUGIN/"
+if [[ -d "$PKG_DIR/Intermediate" ]]; then
+    cp -R "$PKG_DIR/Intermediate" "$DST_PLUGIN/"
+fi
 cp "$PKG_DIR/Binaries/Mac/UnrealEditor.modules" "$DST_PLUGIN/Binaries/Mac/"
 cp "$PKG_DIR/Binaries/Mac/UnrealEditor.uclasses" "$DST_PLUGIN/Binaries/Mac/"
 cp "$DYLIB_SRC" "$DST_PLUGIN/Binaries/Mac/"
