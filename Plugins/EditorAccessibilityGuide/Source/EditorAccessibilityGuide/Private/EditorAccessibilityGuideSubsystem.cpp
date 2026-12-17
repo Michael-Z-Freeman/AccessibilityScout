@@ -6,13 +6,17 @@
 #include "EngineUtils.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UICommandInfo.h"
 #include "HAL/PlatformTime.h"
 #include "ILevelEditor.h"
 #include "ISceneOutliner.h"
 #include "ISceneOutlinerTreeItem.h"
+#include "ISettingsCategory.h"
+#include "ISettingsContainer.h"
 #include "ISettingsModule.h"
+#include "ISettingsSection.h"
 #include "Layout/Children.h"
 #include "Layout/Clipping.h"
 #include "Layout/WidgetPath.h"
@@ -24,8 +28,10 @@
 #include "ToolMenus.h"
 #include "UObject/UObjectIterator.h"
 #include "WHRefCache.h"
+#include "Widgets/Docking/SDockTab.h"
 #include "Widgets/Input/SMenuAnchor.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/SRichTextBlock.h"
 #include "Widgets/Text/STextBlock.h"
@@ -147,20 +153,20 @@ namespace
 		return bScrolledAny;
 	}
 
-	bool IsTableViewLike(const SWidget& Widget)
+	template <typename WidgetType>
+	bool IsSlateWidget(const SWidget& Widget)
 	{
-		// Only cast verified STableViewBase subclasses; container widgets like SBorder around SListPanel must never be cast.
-		const FString TypeStr = Widget.GetTypeAsString();
-		return TypeStr == TEXT("STableViewBase")
-			|| TypeStr == TEXT("SListView")
-			|| TypeStr == TEXT("STreeView")
-			|| TypeStr == TEXT("STileView")
-			|| TypeStr == TEXT("SDetailTree")
-			|| TypeStr == TEXT("SSceneOutlinerTreeView")
-			|| TypeStr == TEXT("SPropertyTree")
-			|| TypeStr.EndsWith(TEXT("TreeView"))
-			|| TypeStr.EndsWith(TEXT("ListView"))
-			|| TypeStr.EndsWith(TEXT("TileView"));
+		// Follow Slate's declared hierarchy, as Widget Finder does. A name such as
+		// SKismetDebugTreeView can belong to a wrapper around the actual table.
+		const FName BaseType = WidgetType::StaticWidgetClass().GetWidgetType();
+		for (const FSlateWidgetClassData* Class = &Widget.GetWidgetClass(); Class; Class = Class->GetParentClass())
+		{
+			if (Class->GetWidgetType() == BaseType)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	struct FScrollableCandidate
@@ -171,12 +177,15 @@ namespace
 
 	void CollectScrollableCandidates(
 		const TSharedRef<SWidget>& Root,
-		const TArray<TSharedRef<SWidget>>& Ancestors,
 		TArray<FScrollableCandidate>& OutCandidates)
 	{
 		static const FName ScrollBoxType(TEXT("SScrollBox"));
 
-		if (IsTableViewLike(*Root))
+		if (!Root->GetVisibility().IsVisible())
+		{
+			return;
+		}
+		if (IsSlateWidget<STableViewBase>(*Root))
 		{
 			const bool bAlreadyAdded = OutCandidates.ContainsByPredicate([&Root](const FScrollableCandidate& C)
 			{
@@ -197,37 +206,24 @@ namespace
 		{
 			return;
 		}
-		TArray<TSharedRef<SWidget>> NextAncestors = Ancestors;
-		NextAncestors.Add(Root);
 		for (int32 Index = 0; Index < Children->Num(); ++Index)
 		{
-			CollectScrollableCandidates(Children->GetChildAt(Index), NextAncestors, OutCandidates);
+			CollectScrollableCandidates(Children->GetChildAt(Index), OutCandidates);
 		}
 	}
 
 	void ResolveScrollableCandidates(const TSharedRef<SWidget>& Widget, TArray<FScrollableCandidate>& OutCandidates)
 	{
-		TArray<TSharedRef<SWidget>> Ancestors;
-		FWidgetPath Path;
-		if (FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) && Path.IsValid())
+		CollectScrollableCandidates(Widget, OutCandidates);
+		if (OutCandidates.IsEmpty())
 		{
-			for (int32 Index = 0; Index < Path.Widgets.Num() - 1; ++Index)
+			for (TSharedPtr<SWidget> Parent = Widget->GetParentWidget(); Parent; Parent = Parent->GetParentWidget())
 			{
-				Ancestors.Add(Path.Widgets[Index].Widget);
-			}
-		}
-		CollectScrollableCandidates(Widget, Ancestors, OutCandidates);
-		if (OutCandidates.Num() > 0)
-		{
-			return;
-		}
-		static const FName ScrollBoxType(TEXT("SScrollBox"));
-		for (int32 Index = Ancestors.Num() - 1; Index >= 0; --Index)
-		{
-			if (Ancestors[Index]->GetType() == ScrollBoxType)
-			{
-				OutCandidates.Add({Ancestors[Index], false});
-				break;
+				if (IsSlateWidget<STableViewBase>(*Parent) || Parent->GetType() == TEXT("SScrollBox"))
+				{
+					OutCandidates.Add({Parent, Parent->GetType() != TEXT("SScrollBox")});
+					break;
+				}
 			}
 		}
 	}
@@ -279,6 +275,10 @@ namespace
 		const TSharedPtr<SWidget>& CurrentRow,
 		FString& OutMatchedText)
 	{
+		if (!Root->GetVisibility().IsVisible())
+		{
+			return nullptr;
+		}
 		const TSharedPtr<SWidget> RowForSubtree = IsRowOrHighlightableContainer(*Root) ? TSharedPtr<SWidget>(Root) : CurrentRow;
 		if (WidgetMatchesText(*Root, Needle, OutMatchedText))
 		{
@@ -489,8 +489,37 @@ FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenSettingsSection(
 	{
 		return {false, TEXT("ContainerName, CategoryName, and SectionName must all be non-empty.")};
 	}
+	const FName ContainerId(*ContainerName);
+	const FName CategoryId(*CategoryName);
+	const FName SectionId(*SectionName);
+	if (!FSlateApplication::IsInitialized() || (ContainerId != TEXT("Editor") && ContainerId != TEXT("Project")))
+	{
+		return {false, TEXT("An editor session and an Editor or Project settings container are required.")};
+	}
 	ISettingsModule& SettingsModule = FModuleManager::LoadModuleChecked<ISettingsModule>(TEXT("Settings"));
-	SettingsModule.ShowViewer(FName(*ContainerName), FName(*CategoryName), FName(*SectionName));
+	const TSharedPtr<ISettingsContainer> Container = SettingsModule.GetContainer(ContainerId);
+	const TSharedPtr<ISettingsCategory> Category = Container ? Container->GetCategory(CategoryId) : nullptr;
+	const TSharedPtr<ISettingsSection> Section = Category ? Category->GetSection(SectionId) : nullptr;
+	if (!Section || (!Section->GetSettingsObject().IsValid() && !Section->GetCustomWidget().IsValid()))
+	{
+		return {false, FString::Printf(TEXT("Settings section '%s/%s/%s' is unavailable."), *ContainerName, *CategoryName, *SectionName)};
+	}
+
+	// ShowViewer is void and silently ignores unregistered viewers. The standard
+	// viewers register their tab and select a valid section synchronously.
+	const bool bEditor = ContainerId == TEXT("Editor");
+	const FName ViewerName = bEditor ? TEXT("EditorSettingsViewer") : TEXT("ProjectSettingsViewer");
+	const FName TabName = bEditor ? TEXT("EditorSettings") : TEXT("ProjectSettings");
+	if (!FModuleManager::Get().IsModuleLoaded(ViewerName))
+	{
+		return {false, TEXT("The requested settings viewer is not loaded.")};
+	}
+	SettingsModule.ShowViewer(ContainerId, CategoryId, SectionId);
+	const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(TabName));
+	if (!Tab || !Tab->IsForeground() || Tab->GetContent() == SNullWidget::NullWidget)
+	{
+		return {false, TEXT("The settings viewer could not open the requested tab.")};
+	}
 	return {true, {}};
 }
 
@@ -609,6 +638,8 @@ FEditorScrollToItemResult UEditorAccessibilityGuideSubsystem::ScrollPaneToItem(
 		return {false, TEXT("No SScrollBox or STableViewBase was found at or under PaneWidgetRef."), {}, {}};
 	}
 
+	const double Deadline = FPlatformTime::Seconds() + 0.1;
+	bool bIncomplete = false;
 	for (const FScrollableCandidate& Candidate : Candidates)
 	{
 		FString MatchedText;
@@ -626,59 +657,60 @@ FEditorScrollToItemResult UEditorAccessibilityGuideSubsystem::ScrollPaneToItem(
 			return {true, {}, OutRef, MatchedText};
 		}
 
-		// STableViewBase virtualizes off-screen rows; step through the list and Tick() each page until the target materializes.
-		const TSharedRef<STableViewBase> TableView = StaticCastSharedRef<STableViewBase>(Candidate.Widget.ToSharedRef());
-		const float OriginalOffset = TableView->GetScrollOffset();
-		const double Now = FSlateApplication::Get().GetCurrentTime();
-		auto TickTable = [&TableView, Now]()
+		// Offsets are in items. Step by the rows Slate actually generated, leaving
+		// an overlap for partially visible rows. Do not guess their pixel height.
+		const TSharedRef<STableViewBase> Table = StaticCastSharedRef<STableViewBase>(Candidate.Widget.ToSharedRef());
+		const float OriginalOffset = Table->GetScrollOffset();
+		auto Refresh = [&Table]()
 		{
-			TableView->Tick(TableView->GetPaintSpaceGeometry(), Now, 0.016f);
+			Table->Tick(Table->GetPaintSpaceGeometry(), FSlateApplication::Get().GetCurrentTime(), 0.016f);
 		};
-
-		TSharedPtr<SWidget> Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-		if (!Found)
+		TSharedPtr<SWidget> Found;
+		if (OriginalOffset > 0.0f && !Table->IsPendingRefresh())
 		{
-			TableView->ScrollToTop();
-			TickTable();
-			Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-
-			constexpr int32 MaxSteps = 200;
-			const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
-			for (int32 Step = 0; !Found && Step < MaxSteps; ++Step)
+			Found = FindMatchingDescendant(Table, Needle, nullptr, MatchedText);
+		}
+		if (!Found && OriginalOffset > 0.0f)
+		{
+			Table->ScrollToTop();
+			Refresh();
+		}
+		while (!Found)
+		{
+			if (Table->IsPendingRefresh() || FPlatformTime::Seconds() >= Deadline)
 			{
-				const float PrevOffset = TableView->GetScrollOffset();
-				TableView->AddScrollOffset(StepItems, true);
-				TickTable();
-				Found = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText);
-				if (!Found && FMath::IsNearlyEqual(TableView->GetScrollOffset(), PrevOffset, 0.01f))
-				{
-					break;
-				}
+				bIncomplete = true;
+				break;
+			}
+			Found = FindMatchingDescendant(Table, Needle, nullptr, MatchedText);
+			if (Found || Table->GetScrollDistanceRemaining().Y <= UE_SMALL_NUMBER)
+			{
+				break;
+			}
+			const float PreviousOffset = Table->GetScrollOffset();
+			const int32 Step = FMath::Max(1, Table->GetNumGeneratedChildren() - 1);
+			Table->SetScrollOffset(FMath::CeilToFloat(PreviousOffset) + Step);
+			Refresh();
+			if (Table->GetScrollOffset() <= PreviousOffset)
+			{
+				bIncomplete = true;
+				break;
 			}
 		}
-
-		if (!Found)
+		if (Found)
 		{
-			TableView->SetScrollOffset(OriginalOffset);
-			TickTable();
-			continue;
+			RequestRepaint(Window, Table);
+			const FString OutRef = UE::WidgetHelper::FWidgetRefCache::Get().GetOrAssignRef(Found.ToSharedRef(), TEXT("guide")).ToString();
+			return {true, {}, OutRef, MatchedText};
 		}
-
-		const float StepItems = FMath::Max(2.0f, TableView->GetPaintSpaceGeometry().GetLocalSize().Y / 80.0f);
-		const float FoundOffset = TableView->GetScrollOffset();
-		TableView->SetScrollOffset(FMath::Max(0.0f, FoundOffset - StepItems * 0.25f));
-		TickTable();
-		if (TSharedPtr<SWidget> ReFound = FindMatchingDescendant(TableView, Needle, nullptr, MatchedText))
-		{
-			Found = ReFound;
-		}
-		TableView->Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
-		RequestRepaint(Window, TableView);
-
-		const FString OutRef = UE::WidgetHelper::FWidgetRefCache::Get().GetOrAssignRef(Found.ToSharedRef(), TEXT("guide")).ToString();
-		return {true, {}, OutRef, MatchedText};
+		Table->SetScrollOffset(OriginalOffset);
+		Refresh();
 	}
 
+	if (bIncomplete)
+	{
+		return {false, TEXT("Search incomplete: the table was still refreshing, stopped advancing, or exceeded the time limit."), {}, {}};
+	}
 	return {false, FString::Printf(TEXT("No item matching '%s' was found in %d scrollable pane(s)."), *Needle, Candidates.Num()), {}, {}};
 }
 

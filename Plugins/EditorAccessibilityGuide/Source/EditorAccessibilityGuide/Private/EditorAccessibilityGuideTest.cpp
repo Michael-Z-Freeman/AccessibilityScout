@@ -17,6 +17,78 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Widgets/Views/SListView.h"
+#include "Widgets/Views/STableRow.h"
+
+namespace
+{
+	// A name ending in TreeView is deliberately misleading, like SKismetDebugTreeView.
+	class SGuideWrapperTreeView : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SGuideWrapperTreeView) {}
+		SLATE_END_ARGS()
+		void Construct(const FArguments&) { ChildSlot[SNew(STextBlock).Text(FText::FromString(TEXT("Wrapper")))]; }
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuideSearchTest,
+	"Editor.AccessibilityGuide.Search", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FGuideSearchTest::RunTest(const FString& Parameters)
+{
+	UEditorAccessibilityGuideSubsystem* Guide = GEditor->GetEditorSubsystem<UEditorAccessibilityGuideSubsystem>();
+	if (!TestNotNull(TEXT("Accessibility subsystem"), Guide) || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+	TestFalse(TEXT("Reject unknown viewer"), Guide->OpenSettingsSection(TEXT("Missing"), TEXT("General"), TEXT("Performance")).bSuccess);
+	TestFalse(TEXT("Reject unknown category"), Guide->OpenSettingsSection(TEXT("Editor"), TEXT("Missing"), TEXT("Performance")).bSuccess);
+	TestFalse(TEXT("Reject unknown section"), Guide->OpenSettingsSection(TEXT("Editor"), TEXT("General"), TEXT("Missing")).bSuccess);
+
+	using FItem = TSharedPtr<FString>;
+	const TSharedRef<TArray<FItem>> Items = MakeShared<TArray<FItem>>();
+	for (int32 Index = 0; Index < 30; ++Index)
+	{
+		Items->Add(MakeShared<FString>(FString::Printf(TEXT("Fixture %02d"), Index)));
+	}
+	const TSharedRef<SGuideWrapperTreeView> Wrapper = SNew(SGuideWrapperTreeView);
+	const TSharedRef<SListView<FItem>> List = SNew(SListView<FItem>)
+		.ListItemsSource(&Items.Get())
+		.OnGenerateRow_Lambda([](FItem Item, const TSharedRef<STableViewBase>& Owner)
+		{
+			return SNew(STableRow<FItem>, Owner)
+				[SNew(SBox).HeightOverride(160.0f)[SNew(STextBlock).Text(FText::FromString(*Item))]];
+		});
+	const TSharedRef<SWindow> Window = SNew(SWindow).ClientSize(FVector2D(360, 140))
+		[SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Wrapper]
+			+ SVerticalBox::Slot().FillHeight(1.0f)[List]];
+	FSlateApplication::Get().AddWindow(Window);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Guide, Window, Items, Wrapper, List, ReadyAt = FPlatformTime::Seconds() + 0.25]()
+	{
+		if (FPlatformTime::Seconds() < ReadyAt)
+		{
+			return false;
+		}
+		auto& Cache = UE::WidgetHelper::FWidgetRefCache::Get();
+		const FString WrapperRef = Cache.GetOrAssignRef(Wrapper, TEXT("guide_test")).ToString();
+		const FString ListRef = Cache.GetOrAssignRef(List, TEXT("guide_test")).ToString();
+		TestFalse(TEXT("A wrapper is not a table"), Guide->ScrollPaneToItem(WrapperRef, TEXT("Wrapper")).bSuccess);
+		const FEditorScrollToItemResult Hit = Guide->ScrollPaneToItem(ListRef, TEXT("Fixture 07"));
+		TestTrue(TEXT("Find an odd row taller than the viewport"), Hit.bSuccess);
+		TestEqual(TEXT("Correct row"), Hit.MatchedText, FString(TEXT("Fixture 07")));
+		const float BeforeMiss = List->GetScrollOffset();
+		const FEditorScrollToItemResult Miss = Guide->ScrollPaneToItem(ListRef, TEXT("no such row"));
+		TestFalse(TEXT("Reject missing row"), Miss.bSuccess);
+		TestEqual(TEXT("Restore scroll after miss"), List->GetScrollOffset(), BeforeMiss);
+		List->ClearItemsSource();
+		Window->RequestDestroyWindow();
+		return true;
+	}));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorAccessibilityGuideTest,
 	"Editor.AccessibilityGuide.LiveSlate", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
