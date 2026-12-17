@@ -1,6 +1,6 @@
 # Unreal Editor Accessibility Guide
 
-An editor-only Unreal 5.9 accessibility tool. It gives an MCP client a steady black-and-white outline around a Slate menu entry or toolbar control while the user retains control of the command.
+An editor-only accessibility tool for Unreal 5.9 and 5.10. It draws a pulsing pink outline with a dark border around a Slate control, menu item, setting or Outliner row. The user decides whether to activate the control.
 
 ## Use with Unreal MCP
 
@@ -23,21 +23,29 @@ Close Unreal Editor, then run from this directory with the selected Xcode toolch
 
 This builds `Plugins/EditorAccessibilityGuide/EditorAccessibilityGuide.uplugin` directly via Unreal Automation Tool (`BuildPlugin`) and installs it to the Engine's `Plugins/Marketplace/EditorAccessibilityGuide` folder without requiring a wrapper `.uproject`.
 
-## Agent workflow
+## Find a control in one call
 
-1. Call `SearchEditorMenuItems` (on `EditorAccessibilityGuide.EditorAccessibilityGuideSubsystem`) to search UE's registered menus and UI commands by label, tooltip, shortcut, or menu name.
-2. Start Widget Finder's service if needed (`WidgetFinder.WidgetFinderSubsystem.StartService`), then use `Query` / `WaitForQuery` to get the `WidgetRef` of the menu, combo button, or submenu opener.
-3. Call `OpenEditorMenu(widgetRef)` to programmatically open the menu or submenu **without moving the OS mouse cursor**. Wait for the child item with a bounded `WaitForQuery`.
-4. Pass the final control's ref to `HighlightEditorWidget` (default duration: 20 seconds). Leave the final control available for the user, and call `ClearEditorWidgetHighlight` if requested.
+Call `FindAndHighlight` on `EditorAccessibilityGuide.EditorAccessibilityGuideSubsystem` first. Pass the control label, tooltip, tag, property name, or Outliner label as `query`. For a menu path, separate each step with a space, `>`, and another space. The tool opens intermediate menus and leaves the last command untouched.
 
-Example requests include “Open the viewport Show menu and highlight Collision,” “Point out the viewport's Show button,” and “Open Show → Foliage and highlight Show All.”
+| Example query | Recommended scope |
+| --- | --- |
+| Camera Options | Viewport |
+| Show > Collision | Viewport |
+| Show > Foliage > Show All | Viewport |
+| Default Tile Grid Color | EditorPreferences |
+| Project Name | ProjectSettings |
+| SkyLight | Outliner |
 
-The MCP arguments are `widgetRef` and optional `durationSeconds`. For the viewport Show dropdown on 5.9, scope the opener search to `under(type(SLevelViewport))` and use the Show tooltip. In the popup, match the Collision row with `and(type(SMenuEntryBlock),tag(Collision),visible(true),detached(false))`. After hovering the Foliage opener, wait for the submenu row with `and(type(SMenuEntryBlock),has(displaytext(Show All)),visible(true),detached(false))`. Query for fresh refs each session.
+`scope` defaults to `Auto`. Auto tries the visible interface first, then looks up an exact Outliner label or settings property for a single name. Use `Visible` to limit discovery to the current interface. Use a specific scope for hidden tabs or duplicate labels. The Outliner search uses the existing tree, respects its filters and preserves the actor selection. Settings lookup supports reflected properties. Custom controls may need the individual tools below.
+
+The result is a Widget Finder ref for the highlighted control. A missing or ambiguous target returns an error. The outline stays until the user clicks, types a non-modifier key without Command, or calls `ClearEditorWidgetHighlight`. Set `durationSeconds` to a positive number for a timed outline. A new search or explicit clear cancels pending navigation.
+
+## Individual tools
+
+Use `SearchEditorMenuItems` to discover menu and command names. Its snapshot is refreshed after 15 seconds or a text revision change. For a custom route, start Widget Finder once per session, use `Query` or a bounded `WaitForQuery` to obtain current refs, then call `OpenEditorMenu` or `HighlightEditorWidget`. Use `OpenSettingsSection` for a known settings destination and `ScrollPaneToItem` for a specific scrollable pane. An incomplete scan is distinct from a confirmed miss. The original `RevealActorInOutliner` selects the actor and frames it.
 
 ## Reproduce and verify
 
-Run `Editor.AccessibilityGuide.LiveSlate` in Session Frontend's Automation tab or enter `Automation RunTests Editor.AccessibilityGuide.LiveSlate` in the editor console. The test needs a rendered desktop editor with the disposable project and foreground test window. It exercises a nested popup and checks that the final click, performed by the test, is the only activation.
+Run the `Editor.AccessibilityGuide` tests in Session Frontend's Automation tab or enter `Automation RunTests Editor.AccessibilityGuide` in the editor console. Use a disposable project in a rendered desktop editor. These tests open windows, temporarily change the UI scale and click a fixture button. Keep the test window in the foreground. The tests cover ambiguous labels, nested popups, invalid settings, tall rows and cancellation, and verify that highlighting never activates the command.
 
 For a live review, try the example requests at default and increased editor UI scale. Move the editor window, dismiss the popup, and check that the outline follows the widget and clears. Check that Collision's checked state stays the same. Try pressing Escape and clicking a highlighted entry yourself to verify normal input.
-
-For upstream review, port the outline into Widget Finder's editor module and reuse its paint implementation. Include the fixture coverage and the live reproduction steps with the source patch. The prototype uses the same engine-internal end-of-window paint delegate as Epic's Widget Finder.

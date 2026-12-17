@@ -8,9 +8,9 @@ public class EditorAccessibilityGuide : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateDependencyModuleNames.AddRange(new[] {
-			"Core", "CoreUObject", "EditorSubsystem", "Engine", "InputCore", "LevelEditor",
-			"SceneOutliner", "Settings", "Slate", "SlateCore", "ToolMenus", "ToolsetCore",
-			"SlateInspectorToolset", "ToolsetRegistry", "UnrealEd", "WidgetHelper"
+			"AsyncFunctionResult", "Core", "CoreUObject", "EditorSubsystem", "Engine", "InputCore", "LevelEditor",
+			"PropertyEditor", "SceneOutliner", "Settings", "Slate", "SlateCore", "ToolMenus", "ToolsetCore",
+			"SlateInspectorToolset", "ToolsetRegistry", "UnrealEd", "WidgetFinder", "WidgetHelper"
 		});
 	}
 }

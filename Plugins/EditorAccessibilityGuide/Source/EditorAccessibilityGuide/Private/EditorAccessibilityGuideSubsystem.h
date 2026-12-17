@@ -5,9 +5,13 @@
 #include "CoreMinimal.h"
 #include "EditorSubsystem.h"
 #include "ToolsetCore/ToolsetProvider.h"
+#include "UObject/WeakFieldPtr.h"
 #include "EditorAccessibilityGuideSubsystem.generated.h"
 
 class FAccessibilityGuideInputProcessor;
+class UAsyncFunctionResultString;
+struct FGuideSearch;
+class SMenuAnchor;
 class SWidget;
 class SWindow;
 struct FSlateEndWindowPaintArgs;
@@ -157,6 +161,11 @@ public:
 	UObject* ResolveToolDispatchTarget() const override;
 	void Deinitialize() override;
 
+	/** First choice for pointing out a control. Pass a literal label, tooltip, tag, actor label, property name or a menu path like Show > Collision.
+	 * Scope: Auto, Visible, Viewport, Outliner, EditorPreferences or ProjectSettings. Opens intermediate menus only. Returns the highlighted ref. */
+	UFUNCTION(meta = (AICallable, AIAccessMode = "Write"), Category = "Editor Accessibility")
+	UAsyncFunctionResultString* FindAndHighlight(const FString& Query, const FString& Scope = TEXT("Auto"), float DurationSeconds = 0.0f);
+
 	/** Search registered Unreal Editor menus and UI commands by label, tooltip, name, or menu path to discover where an item lives before opening menus. */
 	UFUNCTION(meta = (AICallable, AIAccessMode = "Read"), Category = "Editor Accessibility")
 	FEditorMenuSearchResult SearchEditorMenuItems(const FString& Query, int32 MaxResults = 30);
@@ -186,6 +195,20 @@ public:
 	void ClearEditorWidgetHighlight();
 
 private:
+	static TSharedPtr<SMenuAnchor> ResolveMenuAnchor(const TSharedRef<SWidget>& Widget);
+	void CancelSearch();
+	void RemoveOutline();
+	TSharedPtr<FGuideSearch> PendingSearch;
+	TArray<FEditorMenuItemMatch> MenuIndex;
+	double MenuIndexExpiresAt = 0.0;
+	uint16 MenuIndexRevision = 0;
+
+	// Last successful property lookup. Validate the destination again before use.
+	FName LastContainer;
+	FName LastCategory;
+	FName LastSection;
+	TWeakFieldPtr<FProperty> LastProperty;
+
 	void OnPostTick(float DeltaTime);
 	void OnEndWindowPaint(const FSlateEndWindowPaintArgs& Args);
 
@@ -199,5 +222,6 @@ private:
 	TSharedPtr<FAccessibilityGuideInputProcessor> InputProcessor;
 
 	friend class FAccessibilityGuideInputProcessor;
+	friend struct FGuideSearch;
 	friend class FEditorAccessibilityGuideTest;
 };

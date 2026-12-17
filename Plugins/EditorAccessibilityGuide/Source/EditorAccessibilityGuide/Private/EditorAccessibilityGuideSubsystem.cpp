@@ -13,6 +13,7 @@
 #include "ILevelEditor.h"
 #include "ISceneOutliner.h"
 #include "ISceneOutlinerTreeItem.h"
+#include "Internationalization/TextLocalizationManager.h"
 #include "ISettingsCategory.h"
 #include "ISettingsContainer.h"
 #include "ISettingsModule.h"
@@ -103,28 +104,6 @@ namespace
 			if (TSharedPtr<SMenuAnchor> Found = FindDescendantMenuAnchor(Child))
 			{
 				return Found;
-			}
-		}
-		return nullptr;
-	}
-
-	TSharedPtr<SMenuAnchor> ResolveMenuAnchor(const TSharedRef<SWidget>& Widget)
-	{
-		// Search descendants first (e.g. SMenuEntryBlock -> SMenuAnchor), then walk up ancestors (e.g. SButton -> SComboButton).
-		if (TSharedPtr<SMenuAnchor> Descendant = FindDescendantMenuAnchor(Widget))
-		{
-			return Descendant;
-		}
-		FWidgetPath Path;
-		if (FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) && Path.IsValid())
-		{
-			for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
-			{
-				const TSharedRef<SWidget>& Ancestor = Path.Widgets[Index].Widget;
-				if (IsMenuAnchorLike(*Ancestor))
-				{
-					return StaticCastSharedRef<SMenuAnchor>(Ancestor);
-				}
 			}
 		}
 		return nullptr;
@@ -305,8 +284,8 @@ namespace
 		{
 			return 1;
 		}
-		const FString Haystack = FString::Printf(TEXT("%s %s %s %s %s"),
-			*Item.Label, *Item.ToolTip, *Item.EntryName, *Item.MenuName, *Item.SectionName);
+		const FString Haystack = FString::Printf(TEXT("%s %s %s %s %s %s"),
+			*Item.Label, *Item.ToolTip, *Item.EntryName, *Item.MenuName, *Item.SectionName, *Item.Shortcut);
 		for (const FString& Token : Tokens)
 		{
 			if (!Haystack.Contains(Token, ESearchCase::IgnoreCase))
@@ -329,6 +308,28 @@ namespace
 		}
 		return Score;
 	}
+}
+
+TSharedPtr<SMenuAnchor> UEditorAccessibilityGuideSubsystem::ResolveMenuAnchor(const TSharedRef<SWidget>& Widget)
+{
+	// Search descendants first (e.g. SMenuEntryBlock -> SMenuAnchor), then walk up ancestors (e.g. SButton -> SComboButton).
+	if (TSharedPtr<SMenuAnchor> Descendant = FindDescendantMenuAnchor(Widget))
+	{
+		return Descendant;
+	}
+	FWidgetPath Path;
+	if (FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget, Path) && Path.IsValid())
+	{
+		for (int32 Index = Path.Widgets.Num() - 1; Index >= 0; --Index)
+		{
+			const TSharedRef<SWidget>& Ancestor = Path.Widgets[Index].Widget;
+			if (IsMenuAnchorLike(*Ancestor))
+			{
+				return StaticCastSharedRef<SMenuAnchor>(Ancestor);
+			}
+		}
+	}
+	return nullptr;
 }
 
 UObject* UEditorAccessibilityGuideSubsystem::ResolveToolDispatchTarget() const
@@ -356,78 +357,90 @@ FEditorMenuSearchResult UEditorAccessibilityGuideSubsystem::SearchEditorMenuItem
 	};
 	TArray<FScoredMatch> Scored;
 
-	for (TObjectIterator<UToolMenu> It; It; ++It)
+	// Cache value data only. Menus are context dependent and command registrations
+	// can change without a notification, so bound the snapshot's lifetime.
+	const double Now = FPlatformTime::Seconds();
+	const uint16 Revision = FTextLocalizationManager::Get().GetTextRevision();
+	if (Now >= MenuIndexExpiresAt || Revision != MenuIndexRevision)
 	{
-		const UToolMenu* Menu = *It;
-		if (!IsValid(Menu) || Menu->HasAnyFlags(RF_ClassDefaultObject))
+		MenuIndex.Reset();
+		for (TObjectIterator<UToolMenu> It; It; ++It)
 		{
-			continue;
-		}
-		const FString MenuName = Menu->GetMenuName().ToString();
-		for (const FToolMenuSection& Section : Menu->Sections)
-		{
-			const FString SectionName = Section.Name.ToString();
-			for (const FToolMenuEntry& Entry : Section.Blocks)
-			{
-				if (Entry.Type == EMultiBlockType::Separator)
-				{
-					continue;
-				}
-				// Bound TAttribute delegates can dereference menu-context objects that do not exist during a static registry scan.
-				auto SafeGetText = [](const TAttribute<FText>& Attr) -> FString
-				{
-					return (!Attr.IsBound() && Attr.IsSet()) ? Attr.Get().ToString() : FString();
-				};
-
-				FEditorMenuItemMatch Item;
-				Item.Source = TEXT("ToolMenu");
-				Item.MenuName = MenuName;
-				Item.SectionName = SectionName;
-				Item.EntryName = Entry.Name.ToString();
-				Item.Label = SafeGetText(Entry.Label);
-				Item.ToolTip = SafeGetText(Entry.ToolTip);
-				Item.Shortcut = SafeGetText(Entry.InputBindingLabel);
-				Item.bIsSubMenu = Entry.IsSubMenu();
-
-				if (const int32 Score = ScoreMenuMatch(Item, Tokens, TrimmedQuery); Score > 0)
-				{
-					Scored.Add({Score, MoveTemp(Item)});
-				}
-			}
-		}
-	}
-
-	TArray<TSharedPtr<FBindingContext>> Contexts;
-	FInputBindingManager::Get().GetKnownInputContexts(Contexts);
-	for (const TSharedPtr<FBindingContext>& Context : Contexts)
-	{
-		if (!Context)
-		{
-			continue;
-		}
-		TArray<TSharedPtr<FUICommandInfo>> Commands;
-		FInputBindingManager::Get().GetCommandInfosFromContext(Context->GetContextName(), Commands);
-		for (const TSharedPtr<FUICommandInfo>& Cmd : Commands)
-		{
-			if (!Cmd)
+			const UToolMenu* Menu = *It;
+			if (!IsValid(Menu) || Menu->HasAnyFlags(RF_ClassDefaultObject))
 			{
 				continue;
 			}
-			FEditorMenuItemMatch Item;
-			Item.Source = TEXT("Command");
-			Item.MenuName = Context->GetContextName().ToString();
-			Item.EntryName = Cmd->GetCommandName().ToString();
-			Item.Label = Cmd->GetLabel().ToString();
-			Item.ToolTip = Cmd->GetDescription().ToString();
-			if (const TSharedRef<const FInputChord> Chord = Cmd->GetFirstValidChord(); Chord->IsValidChord())
+			const FString MenuName = Menu->GetMenuName().ToString();
+			for (const FToolMenuSection& Section : Menu->Sections)
 			{
-				Item.Shortcut = Chord->GetInputText().ToString();
-			}
+				const FString SectionName = Section.Name.ToString();
+				for (const FToolMenuEntry& Entry : Section.Blocks)
+				{
+					if (Entry.Type == EMultiBlockType::Separator)
+					{
+						continue;
+					}
+					// Bound TAttribute delegates can dereference menu-context objects that do not exist during a static registry scan.
+					auto SafeGetText = [](const TAttribute<FText>& Attr) -> FString
+					{
+						return (!Attr.IsBound() && Attr.IsSet()) ? Attr.Get().ToString() : FString();
+					};
 
-			if (const int32 Score = ScoreMenuMatch(Item, Tokens, TrimmedQuery); Score > 0)
-			{
-				Scored.Add({Score, MoveTemp(Item)});
+					FEditorMenuItemMatch Item;
+					Item.Source = TEXT("ToolMenu");
+					Item.MenuName = MenuName;
+					Item.SectionName = SectionName;
+					Item.EntryName = Entry.Name.ToString();
+					Item.Label = SafeGetText(Entry.Label);
+					Item.ToolTip = SafeGetText(Entry.ToolTip);
+					Item.Shortcut = SafeGetText(Entry.InputBindingLabel);
+					Item.bIsSubMenu = Entry.IsSubMenu();
+
+					MenuIndex.Add(MoveTemp(Item));
+				}
 			}
+		}
+
+		TArray<TSharedPtr<FBindingContext>> Contexts;
+		FInputBindingManager::Get().GetKnownInputContexts(Contexts);
+		for (const TSharedPtr<FBindingContext>& Context : Contexts)
+		{
+			if (!Context)
+			{
+				continue;
+			}
+			TArray<TSharedPtr<FUICommandInfo>> Commands;
+			FInputBindingManager::Get().GetCommandInfosFromContext(Context->GetContextName(), Commands);
+			for (const TSharedPtr<FUICommandInfo>& Cmd : Commands)
+			{
+				if (!Cmd)
+				{
+					continue;
+				}
+				FEditorMenuItemMatch Item;
+				Item.Source = TEXT("Command");
+				Item.MenuName = Context->GetContextName().ToString();
+				Item.EntryName = Cmd->GetCommandName().ToString();
+				Item.Label = Cmd->GetLabel().ToString();
+				Item.ToolTip = Cmd->GetDescription().ToString();
+				if (const TSharedRef<const FInputChord> Chord = Cmd->GetFirstValidChord(); Chord->IsValidChord())
+				{
+					Item.Shortcut = Chord->GetInputText().ToString();
+				}
+
+				MenuIndex.Add(MoveTemp(Item));
+			}
+		}
+		MenuIndexExpiresAt = Now + 15.0;
+		MenuIndexRevision = Revision;
+	}
+
+	for (const FEditorMenuItemMatch& Item : MenuIndex)
+	{
+		if (const int32 Score = ScoreMenuMatch(Item, Tokens, TrimmedQuery); Score > 0)
+		{
+			Scored.Add({Score, Item});
 		}
 	}
 
@@ -478,6 +491,10 @@ FEditorMenuOpenResult UEditorAccessibilityGuideSubsystem::OpenEditorMenu(const F
 
 	// Programmatically open without moving the OS cursor or stealing focus (bFocusMenu = false).
 	MenuAnchor->SetIsOpen(bOpen, false);
+	if (MenuAnchor->IsOpen() != bOpen)
+	{
+		return {false, TEXT("The requested menu could not change state.")};
+	}
 	RequestRepaint(Window, MenuAnchor);
 	return {true, {}};
 }
@@ -782,6 +799,7 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
 		}
 	}
 
+	CancelSearch();
 	const TWeakPtr<SWindow> PreviousWindow = TargetWindow;
 	const TWeakPtr<SWidget> PreviousTarget = Target;
 
@@ -812,6 +830,12 @@ FEditorWidgetHighlightResult UEditorAccessibilityGuideSubsystem::HighlightEditor
 }
 
 void UEditorAccessibilityGuideSubsystem::ClearEditorWidgetHighlight()
+{
+	CancelSearch();
+	RemoveOutline();
+}
+
+void UEditorAccessibilityGuideSubsystem::RemoveOutline()
 {
 	const TWeakPtr<SWindow> PreviousWindow = TargetWindow;
 	const TWeakPtr<SWidget> PreviousTarget = Target;
@@ -850,13 +874,13 @@ void UEditorAccessibilityGuideSubsystem::OnPostTick(float DeltaTime)
 	const TSharedPtr<SWidget> Widget = Target.Pin();
 	if (!Widget || bPendingClearFromInput || (ExpiresAt > 0.0 && FPlatformTime::Seconds() >= ExpiresAt))
 	{
-		ClearEditorWidgetHighlight();
+		RemoveOutline();
 		return;
 	}
 	const TSharedPtr<SWindow> Window = FindVisibleWindow(Widget.ToSharedRef());
 	if (!Window || Window != TargetWindow.Pin())
 	{
-		ClearEditorWidgetHighlight();
+		RemoveOutline();
 		return;
 	}
 	// Keep repainting each tick so the pink outline pulses smoothly even when the cursor is stationary.

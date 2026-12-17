@@ -5,6 +5,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Editor.h"
+#include "AsyncFunctionResult/AsyncFunctionResultString.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
@@ -103,7 +105,7 @@ bool FEditorAccessibilityGuideTest::RunTest(const FString& Parameters)
 
 	const TSharedRef<int32> Activations = MakeShared<int32>(0);
 	const TSharedRef<SButton> Icon = SNew(SButton)
-		.ToolTipText(FText::FromString(TEXT("Accessibility fixture icon")))
+		.ToolTipText(FText::FromString(TEXT("Accessibility fixture (*)")))
 		[SNew(SImage).Image(FAppStyle::GetBrush("Icons.Settings"))];
 	const TSharedRef<SButton> Hidden = SNew(SButton).Visibility(EVisibility::Collapsed);
 	const TSharedRef<SButton> Leaf = SNew(SButton)
@@ -139,7 +141,7 @@ bool FEditorAccessibilityGuideTest::RunTest(const FString& Parameters)
 
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
 		[this, Guide, Window, Icon, Menu, Submenu, Leaf, Activations, IconRef, HiddenRef, LeafRef, StaleRef,
-		 InitialScale, InitialPaintScale = 0.0f, MovedTo = FVector2D::ZeroVector,
+		 Pending = TStrongObjectPtr<UAsyncFunctionResultString>(), InitialScale, InitialPaintScale = 0.0f, MovedTo = FVector2D::ZeroVector,
 		 ReadyAt = FPlatformTime::Seconds() + 0.25, Step = 0]() mutable
 		{
 			const double Now = FPlatformTime::Seconds();
@@ -152,6 +154,18 @@ bool FEditorAccessibilityGuideTest::RunTest(const FString& Parameters)
 			{
 			case 0:
 			{
+				if (!Pending.IsValid())
+				{
+					Pending.Reset(Guide->FindAndHighlight(TEXT("Accessibility fixture (*)")));
+				}
+				if (!Pending->bIsComplete)
+				{
+					--Step;
+					return false;
+				}
+				TestEqual(TEXT("Literal tooltip query"), Pending->Error, FString());
+				TestTrue(TEXT("One call finds the literal tooltip"), Guide->Target.Pin() == Icon);
+				TestFalse(TEXT("An empty search is rejected"), Guide->FindAndHighlight(TEXT(" "))->Error.IsEmpty());
 				FSlateApplication::Get().SetKeyboardFocus(Icon);
 				const TSharedPtr<SWidget> Focus = FSlateApplication::Get().GetKeyboardFocusedWidget();
 				TestTrue(TEXT("Highlight icon by ref"), Guide->HighlightEditorWidget(IconRef).bSuccess);
@@ -190,12 +204,28 @@ bool FEditorAccessibilityGuideTest::RunTest(const FString& Parameters)
 				FSlateApplication::Get().SetApplicationScale(InitialScale);
 				TestTrue(TEXT("Show timed outline"), Guide->HighlightEditorWidget(IconRef, 0.05f).bSuccess);
 				break;
-			default:
+			case 5:
 				TestFalse(TEXT("Outline expires"), Guide->TickHandle.IsValid());
 				TestTrue(TEXT("Show outline before explicit clear"), Guide->HighlightEditorWidget(IconRef).bSuccess);
 				Guide->ClearEditorWidgetHighlight();
 				Guide->ClearEditorWidgetHighlight();
 				TestFalse(TEXT("Explicit clear removes paint hook"), Guide->PaintHandle.IsValid());
+				Pending.Reset(Guide->FindAndHighlight(TEXT("Open test menu > Submenu > Duplicate entry")));
+				break;
+			default:
+				if (!Pending->bIsComplete)
+				{
+					return false;
+				}
+				TestEqual(TEXT("Menu navigation succeeded"), Pending->Error, FString());
+				TestTrue(TEXT("One call targets only the popup's duplicate"), Guide->Target.Pin() == Leaf);
+				TestEqual(TEXT("One call leaves activation to the user"), *Activations, 1);
+				TestFalse(TEXT("An unscoped duplicate is ambiguous"), Guide->FindAndHighlight(TEXT("Duplicate entry"))->Error.IsEmpty());
+				Pending.Reset(Guide->FindAndHighlight(TEXT("Open test menu > Missing entry")));
+				Guide->ClearEditorWidgetHighlight();
+				TestTrue(TEXT("Clear cancels pending navigation"), Pending->bIsComplete && !Pending->Error.IsEmpty());
+				Submenu->SetIsOpen(false, false);
+				Menu->SetIsOpen(false, false);
 				Window->RequestDestroyWindow();
 				return true;
 			}
