@@ -2,6 +2,20 @@
 
 An editor-only accessibility tool for Unreal 5.9 and 5.10. It draws a pulsing pink outline with a dark border around a Slate control, menu item, setting or Outliner row. The user decides whether to activate the control.
 
+## Screenshots
+
+**Prompt:** *Highlight the Camera Options button in unreal editor.*
+
+![Highlighted Camera Options button in Unreal Engine 5.10.0](docs/images/camera-options-highlight.jpg)
+
+**Prompt:** *Now highlight "LandscapeStreamingProxy_1_2_0"*
+
+![Highlighted Outliner entry in Unreal Engine 5.10.0](docs/images/outliner-highlight.jpg)
+
+**Prompt:** *Now highlight "Default Tile Grid Color" in preferences.*
+
+![Highlighted Preferences entry in Unreal Engine 5.10.0](docs/images/preferences-highlight.jpg)
+
 ## Use with Unreal MCP
 
 On this Mac, `EditorAccessibilityGuide` is installed as a standalone Engine Marketplace plugin at:
